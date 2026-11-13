@@ -5,7 +5,7 @@ Fiecare etapă încheiată are commit separat cu identitatea umană folosită î
 | Etapă | Livrabile | Criteriu de acceptare | Stare |
 |---|---|---|---|
 | 0. Audit | Surse, trust boundaries, inventar producție și riscuri | Constatări cu dovezi și limite explicite | Încheiat |
-| 1. Recuperare | Backup al bazei active, integritate, retenție, timer, runbook și probă restaurare | Backup verificat; sursă inexistentă nu creează DB goală | În lucru |
+| 1. Recuperare | Backup al bazei active, integritate, retenție, timer, runbook și probă restaurare | Backup verificat; sursă inexistentă nu creează DB goală | Încheiat: backup activ restaurat în DB temporară, timer instalat; cron vechi eliminat |
 | 2. Securitate aplicație | Origini exacte, sesiuni revocabile, parole/corpuri validate, no-store, limite numerice | Teste negative, izolare între conturi și sesiuni vechi respinse | Planificat |
 | 3. Corectitudine financiară | Monede separate în detector/abonamente/bugete, performanță și filtre/export | Regresii multi-currency, paginare, scoruri extreme și calcule deterministe | Planificat |
 | 4. Produs | Insights: prognoză, ritm zilnic, comparație, zile fără cheltuieli; abonamente cu următoarea plată; bugete cu monedă | Funcțiile rulează pe date reale ale contului și au stări goale utile | Planificat |
