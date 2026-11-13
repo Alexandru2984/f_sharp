@@ -141,3 +141,22 @@ let ``budgets upsert and delete`` () =
     Assert.Equal(250m, budget.LimitAmount)
     Assert.True(Storage.deleteBudget userId "Food")
     Assert.False(Storage.deleteBudget userId "Food")
+
+[<Fact>]
+let ``password changes and global logout rotate persistent session version`` () =
+    let userId = freshUser ()
+    let first = (Storage.getUserById userId).Value.SessionVersion
+    Assert.False(String.IsNullOrEmpty first)
+    Storage.updatePassword userId "changed" |> ignore
+    let second = (Storage.getUserById userId).Value.SessionVersion
+    Assert.NotEqual<string>(first, second)
+    Storage.revokeSessions userId |> ignore
+    Assert.NotEqual<string>(second, (Storage.getUserById userId).Value.SessionVersion)
+
+[<Fact>]
+let ``extreme page numbers do not overflow into first-page results`` () =
+    let userId = freshUser ()
+    Storage.insertExpense userId (mkDto 1m "Food" "Shop" DateTime.UtcNow) |> ignore
+    let page = Storage.queryExpenses userId { Page = Int32.MaxValue; PageSize = 200; Category = None; Search = None; From = None; To = None }
+    Assert.Empty(page.Items)
+    Assert.Equal(1, page.Total)

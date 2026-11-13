@@ -17,7 +17,7 @@ open System.Security.Claims
 module Program =
     let errorHandler (ex: Exception) (logger: ILogger) =
         logger.LogError(ex, "An unhandled exception has occurred while executing the request.")
-        clearResponse >=> setStatusCode 500 >=> json {| error = "Internal server error" |}
+        clearResponse >=> setHttpHeader "Cache-Control" "no-store" >=> setStatusCode 500 >=> json {| error = "Internal server error" |}
 
     let authChallenge : HttpHandler =
         setStatusCode 401 >=> json {| error = "Unauthorized" |}
@@ -32,7 +32,7 @@ module Program =
         task {
             try
                 let! dto = ctx.BindJsonAsync<'T>()
-                return Ok dto
+                return if isNull (box dto) then Error "JSON body must be an object" else Ok dto
             with _ ->
                 return Error "Invalid JSON body"
         }
@@ -51,6 +51,7 @@ module Program =
         let claims = [|
             Claim(ClaimTypes.Name, user.Username)
             Claim(ClaimTypes.NameIdentifier, user.Id.ToString())
+            Claim("session_version", user.SessionVersion)
         |]
         let identity = ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme)
         ctx.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, ClaimsPrincipal(identity))
@@ -65,6 +66,8 @@ module Program =
             task {
                 match! tryBindJson<LoginRequest> ctx with
                 | Error msg -> return! badRequest msg next ctx
+                | Ok dto when not (Validation.validLogin dto) ->
+                    return! badRequest "Username and password are required and must be within length limits" next ctx
                 | Ok dto ->
                     match Storage.getUserByUsername dto.Username with
                     | Some user when BCrypt.Net.BCrypt.Verify(dto.Password, user.PasswordHash) ->
@@ -240,17 +243,25 @@ module Program =
                 | Error msg -> return! badRequest msg next ctx
                 | Ok dto ->
                     match Storage.getUserById (getUserId ctx) with
-                    | Some user when BCrypt.Net.BCrypt.Verify(dto.OldPassword, user.PasswordHash) ->
+                    | Some user when not (String.IsNullOrEmpty dto.OldPassword) && dto.OldPassword.Length <= 128 && BCrypt.Net.BCrypt.Verify(dto.OldPassword, user.PasswordHash) ->
                         match Validation.validatePassword dto.NewPassword with
                         | Error errors ->
                             return! (setStatusCode 400 >=> json {| errors = errors |}) next ctx
                         | Ok () ->
                             Storage.updatePassword user.Id (BCrypt.Net.BCrypt.HashPassword(dto.NewPassword)) |> ignore
+                            do! signInUser ctx (Storage.getUserById user.Id).Value
                             return! json {| status = "success" |} next ctx
                     | _ ->
                         return! (setStatusCode 400 >=> json {| error = "Current password is incorrect" |}) next ctx
             }
         
+    let revokeSessionsHandler : HttpHandler =
+        fun next ctx -> task {
+            Storage.revokeSessions (getUserId ctx) |> ignore
+            do! ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme)
+            return! json {| status = "success" |} next ctx
+        }
+
     let postExpenseHandler : HttpHandler =
         fun next ctx ->
             task {
@@ -361,6 +372,7 @@ module Program =
                 route "/api/budgets" >=> postBudgetHandler
                 route "/api/demo-data" >=> loadDemoDataHandler
                 route "/api/account/change-password" >=> changePasswordHandler
+                route "/api/account/revoke-sessions" >=> revokeSessionsHandler
             ]
             PUT >=> choose [
                 routef "/api/expenses/%i" putExpenseHandler
@@ -412,7 +424,7 @@ module Program =
 
         // Hosts permitted as the Origin/Referer of state-changing requests
         // (CSRF defense). Empty -> only the request's own Host is accepted.
-        let allowedHosts = Security.parseAllowedHosts (envOr "ALLOWED_ORIGINS" "")
+        let allowedHosts = Security.parseAllowedOrigins (envOr "ALLOWED_ORIGINS" "")
 
         // DataProtection keys sign the auth cookie. Persist them to a private
         // directory (under the locked-down data dir) and scope them to this
@@ -449,7 +461,7 @@ module Program =
             options.RejectionStatusCode <- StatusCodes.Status429TooManyRequests
             options.GlobalLimiter <-
                 System.Threading.RateLimiting.PartitionedRateLimiter.Create<HttpContext, string>(fun ctx ->
-                    let path = ctx.Request.Path.Value
+                    let path = ctx.Request.Path.Value.ToLowerInvariant()
                     let ip = Security.clientIp ctx
                     let principalId =
                         let claim = ctx.User.FindFirst(ClaimTypes.NameIdentifier)
@@ -464,7 +476,7 @@ module Program =
                                     QueueLimit = 0))
                     if path = "/api/login" || path = "/api/register" then
                         fixedWindow ("auth:" + ip) 10
-                    elif path = "/api/anomalies/run" || path = "/api/demo-data" || path = "/api/expenses/import-csv" then
+                    elif path = "/api/account/change-password" || path = "/api/account/revoke-sessions" || path = "/api/anomalies/run" || path = "/api/demo-data" || path = "/api/expenses/import-csv" then
                         fixedWindow ("heavy:" + principalId) 15
                     elif path.StartsWith("/api/") then
                         fixedWindow ("api:" + principalId) 240
@@ -479,6 +491,23 @@ module Program =
                        System.Threading.Tasks.Task.CompletedTask
                    // __Host- prefix pins the cookie to this host over HTTPS with
                    // Path=/ and no Domain, blocking sibling-subdomain injection.
+                   options.Events.OnValidatePrincipal <- fun context -> task {
+                       let principal = context.Principal
+                       let idClaim = principal.FindFirst(ClaimTypes.NameIdentifier)
+                       let stampClaim = principal.FindFirst("session_version")
+                       let valid =
+                           if isNull idClaim || isNull stampClaim then false
+                           else
+                               match Int32.TryParse idClaim.Value with
+                               | true, id ->
+                                   match Storage.getUserById id with
+                                   | Some user -> user.SessionVersion = stampClaim.Value
+                                   | None -> false
+                               | _ -> false
+                       if not valid then
+                           context.RejectPrincipal()
+                           do! context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme)
+                   }
                    options.Cookie.Name <- "__Host-FinanceAuth"
                    options.Cookie.HttpOnly <- true
                    options.Cookie.SecurePolicy <- CookieSecurePolicy.Always
@@ -500,6 +529,24 @@ module Program =
             Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor
             ||| Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto
         app.UseForwardedHeaders(forwardedOptions) |> ignore
+
+        app.UseGiraffeErrorHandler(errorHandler) |> ignore
+        // Headers precede auth/rate limiting/CSRF so error responses are protected too.
+        app.Use(fun (ctx: HttpContext) (next: RequestDelegate) -> (task {
+            let headers = ctx.Response.Headers
+            headers["X-Content-Type-Options"] <- "nosniff"
+            headers["Referrer-Policy"] <- "strict-origin-when-cross-origin"
+            headers["X-Frame-Options"] <- "DENY"
+            headers["Permissions-Policy"] <- "geolocation=(), microphone=(), camera=()"
+            if ctx.Request.Path.StartsWithSegments(PathString "/api") then
+                headers.CacheControl <- "no-store"
+                headers.Pragma <- "no-cache"
+                headers["X-Robots-Tag"] <- "noindex, nofollow"
+                if ctx.Request.Path.Value <> "/api/expenses/import-csv" then
+                    let limit = ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>()
+                    if not (isNull limit) && not limit.IsReadOnly then limit.MaxRequestBodySize <- Nullable 65536L
+            return! next.Invoke(ctx)
+        } :> System.Threading.Tasks.Task)) |> ignore
 
         // Authentication first so the rate limiter can partition per user and
         // the CSRF guard sees the authenticated context.
@@ -531,12 +578,12 @@ module Program =
                     context.Request.Path <- PathString("/docs.html")
                 let headers = context.Response.Headers
                 headers.ContentSecurityPolicy <-
-                    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'"
+                    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
                 // Present regardless of the proxy in front, so security doesn't
                 // depend on a particular nginx vhost's add_header block.
                 headers["X-Content-Type-Options"] <- "nosniff"
                 headers["Referrer-Policy"] <- "strict-origin-when-cross-origin"
-                headers["X-Frame-Options"] <- "SAMEORIGIN"
+                headers["X-Frame-Options"] <- "DENY"
                 return! next.Invoke(context)
             } :> System.Threading.Tasks.Task
         ) |> ignore
@@ -551,7 +598,6 @@ module Program =
         staticFileOptions.ContentTypeProvider <- contentTypes
         app.UseStaticFiles(staticFileOptions) |> ignore
 
-        app.UseGiraffeErrorHandler(errorHandler) |> ignore
         app.UseGiraffe(webApp)
         
         app.Run()

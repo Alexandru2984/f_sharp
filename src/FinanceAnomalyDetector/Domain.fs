@@ -41,6 +41,7 @@ type User = {
     Id : int
     Username : string
     PasswordHash : string
+    SessionVersion : string
     CreatedAt : DateTime
 }
 

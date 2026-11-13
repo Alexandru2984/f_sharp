@@ -28,7 +28,11 @@ module Storage =
         let dir = System.IO.Path.GetDirectoryName(dbPath: string)
         if not (String.IsNullOrEmpty dir) then
             System.IO.Directory.CreateDirectory(dir) |> ignore
-        connectionString <- sprintf "Data Source=%s;Foreign Keys=True" dbPath
+        let options = SqliteConnectionStringBuilder()
+        options.DataSource <- dbPath
+        options.ForeignKeys <- Nullable true
+        options.DefaultTimeout <- 15
+        connectionString <- options.ToString()
 
     let private columnExists (conn: SqliteConnection) (table: string) (column: string) =
         conn.Query<string>(sprintf "SELECT name FROM pragma_table_info('%s')" table)
@@ -87,6 +91,10 @@ module Storage =
         // Lightweight migration for databases created before RuleCode existed.
         if not (columnExists conn "Anomalies" "RuleCode") then
             conn.Execute("ALTER TABLE Anomalies ADD COLUMN RuleCode TEXT NOT NULL DEFAULT 'LEGACY'") |> ignore
+
+        if not (columnExists conn "Users" "SessionVersion") then
+            conn.Execute("ALTER TABLE Users ADD COLUMN SessionVersion TEXT NOT NULL DEFAULT ''") |> ignore
+        conn.Execute("UPDATE Users SET SessionVersion = lower(hex(randomblob(32))) WHERE SessionVersion = ''") |> ignore
 
     let private insertExpenseSql = """
         INSERT INTO Expenses (UserId, Amount, Currency, Category, Merchant, Description, Date, CreatedAt)
@@ -149,7 +157,7 @@ module Storage =
         let whereClause = conditions.ToString()
         let total = conn.QuerySingle<int>(sprintf "SELECT COUNT(*) FROM Expenses %s" whereClause, parameters)
         parameters.Add("Limit", query.PageSize)
-        parameters.Add("Offset", (query.Page - 1) * query.PageSize)
+        parameters.Add("Offset", (int64 query.Page - 1L) * int64 query.PageSize)
         let items =
             conn.Query<Expense>(
                 sprintf "SELECT * FROM Expenses %s ORDER BY Date DESC, Id DESC LIMIT @Limit OFFSET @Offset" whereClause,
@@ -234,13 +242,18 @@ module Storage =
 
     let updatePassword userId (passwordHash: string) =
         use conn = new SqliteConnection(connectionString)
-        conn.Execute("UPDATE Users SET PasswordHash = @PasswordHash WHERE Id = @Id", {| Id = userId; PasswordHash = passwordHash |}) > 0
+        conn.Execute("UPDATE Users SET PasswordHash = @PasswordHash, SessionVersion = lower(hex(randomblob(32))) WHERE Id = @Id", {| Id = userId; PasswordHash = passwordHash |}) > 0
+
+    let revokeSessions userId =
+        use conn = new SqliteConnection(connectionString)
+        conn.Execute("UPDATE Users SET SessionVersion = lower(hex(randomblob(32))) WHERE Id = @Id", {| Id = userId |}) > 0
 
     let createUser (username: string) (passwordHash: string) =
         use conn = new SqliteConnection(connectionString)
-        let sql = "INSERT INTO Users (Username, PasswordHash, CreatedAt) VALUES (@Username, @PasswordHash, @CreatedAt); SELECT last_insert_rowid();"
-        let id = conn.QuerySingle<int>(sql, {| Username = username; PasswordHash = passwordHash; CreatedAt = DateTime.UtcNow |})
-        { Id = id; Username = username; PasswordHash = passwordHash; CreatedAt = DateTime.UtcNow }
+        let sessionVersion = Guid.NewGuid().ToString("N")
+        let sql = "INSERT INTO Users (Username, PasswordHash, SessionVersion, CreatedAt) VALUES (@Username, @PasswordHash, @SessionVersion, @CreatedAt); SELECT last_insert_rowid();"
+        let id = conn.QuerySingle<int>(sql, {| Username = username; PasswordHash = passwordHash; SessionVersion = sessionVersion; CreatedAt = DateTime.UtcNow |})
+        { Id = id; Username = username; PasswordHash = passwordHash; SessionVersion = sessionVersion; CreatedAt = DateTime.UtcNow }
 
     /// Seeds an admin account only when ADMIN_USERNAME and ADMIN_PASSWORD are
     /// provided via environment; never ships a hardcoded default credential.

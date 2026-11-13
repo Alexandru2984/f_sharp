@@ -70,3 +70,20 @@ let ``usernames must be 3-50 chars from the safe alphabet`` () =
     match Validation.validateRegistration "good.user-name_1" "validpassword" with
     | Ok () -> ()
     | Error e -> failwithf "expected Ok, got %A" e
+
+[<Fact>]
+let ``password limits count UTF8 bytes and handle null`` () =
+    Assert.True(Result.isError (Validation.validatePassword (String.replicate 37 "é")))
+    Assert.True(Result.isOk (Validation.validatePassword (String.replicate 36 "é")))
+    Assert.True(Result.isError (Validation.validatePassword null))
+    Assert.False(Validation.validLogin { Username = "valid"; Password = null })
+    Assert.False(Validation.validLogin { Username = null; Password = "password" })
+
+[<Fact>]
+let ``expenses normalize currencies and reject dangerous dates`` () =
+    let dto = { mkDto 12m " Food " " Shop " DateTime.UtcNow with Currency = " ron " }
+    match Validation.validateExpense dto with
+    | Ok valid -> Assert.Equal("RON",valid.Currency); Assert.Equal("Food",valid.Category)
+    | Error errors -> failwithf "%A" errors
+    Assert.True(Result.isError (Validation.validateExpense { dto with Date = DateTime.MinValue }))
+    Assert.True(Result.isError (Validation.validateExpense { dto with Currency = "<x>" }))
