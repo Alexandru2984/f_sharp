@@ -92,6 +92,23 @@ def main():
             request('/api/expenses','POST',dict(expense,date='0001-01-01'),cookie,expected=400)
             page,_ = request('/api/expenses?page=2147483647&pageSize=200',cookie=cookie)
             assert page['items'] == [] and page['total'] == 1
+            for invalid_query in ('from=9999-12-31', 'from=2026-12-01&to=2026-11-01', 'minAmount=20&maxAmount=10', 'sort=sql-injection', 'page=-1'):
+                request('/api/expenses?'+invalid_query,cookie=cookie,expected=400)
+            request('/api/budgets','POST',{'category':'Food','currency':'RON','limitAmount':200},cookie)
+            request('/api/budgets','POST',{'category':'Food','currency':'EUR','limitAmount':50},cookie)
+            ron,_ = request('/api/budgets?currency=RON',cookie=cookie)
+            eur,_ = request('/api/budgets?currency=EUR',cookie=cookie)
+            assert len(ron)==1 and ron[0]['limit']==200 and ron[0]['spent']==12.5
+            assert len(eur)==1 and eur[0]['limit']==50 and eur[0]['spent']==0
+            request('/api/budgets/Food?currency=EUR','DELETE',cookie=bob,expected=404)
+            request('/api/budgets/Food?currency=EUR','DELETE',cookie=cookie)
+            filtered,_ = request('/api/expenses/export?currency=EUR',cookie=cookie)
+            assert len(filtered.decode().splitlines()) == 1
+            # Spreadsheet formula prefixes must remain inert in CSV exports.
+            dangerous = dict(expense,merchant='  =HYPERLINK("example")')
+            request('/api/expenses','POST',dangerous,cookie)
+            exported,_ = request('/api/expenses/export?search=HYPERLINK',cookie=cookie)
+            assert b"'=HYPERLINK" in exported
             request('/api/account/change-password','POST',{'oldPassword':None,'newPassword':'changed-password'},cookie,expected=400)
             _,h = request('/api/account/change-password','POST',{'oldPassword':'a-strong-password','newPassword':'changed-password'},cookie)
             renewed = h['Set-Cookie'].split(';')[0]

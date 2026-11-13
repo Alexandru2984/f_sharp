@@ -123,24 +123,49 @@ module Program =
     let private currencyParam (ctx: HttpContext) =
         ctx.TryGetQueryStringValue "currency" |> Option.filter (String.IsNullOrWhiteSpace >> not)
 
+    let private expenseQuery (ctx: HttpContext) =
+        try
+            let text name maxLength =
+                ctx.TryGetQueryStringValue name |> Option.filter (String.IsNullOrWhiteSpace >> not)
+                |> Option.map (fun v -> if v.Length > maxLength then invalidArg name "Filter is too long" else v.Trim())
+            let number name fallback maxValue =
+                match text name 12 with
+                | None -> fallback
+                | Some value ->
+                    match Int32.TryParse value with
+                    | true, n when n >= 1 && n <= maxValue -> n
+                    | _ -> invalidArg name "Invalid pagination value"
+            let date name =
+                text name 10 |> Option.map (fun value ->
+                    match DateTime.TryParseExact(value, "yyyy-MM-dd", Globalization.CultureInfo.InvariantCulture, Globalization.DateTimeStyles.None) with
+                    | true, d when d.Year >= 1900 && d.Year <= 2100 -> d
+                    | _ -> invalidArg name "Dates must use yyyy-MM-dd between 1900 and 2100")
+            let amount name =
+                text name 24 |> Option.map (fun value ->
+                    match Decimal.TryParse(value, Globalization.NumberStyles.AllowDecimalPoint, Globalization.CultureInfo.InvariantCulture) with
+                    | true, n when n >= 0m && n <= 100000000m -> n
+                    | _ -> invalidArg name "Invalid amount filter")
+            let currency = text "currency" 3 |> Option.map (fun c -> c.ToUpperInvariant())
+            if currency |> Option.exists (fun c -> not (System.Text.RegularExpressions.Regex.IsMatch(c, "^[A-Z]{3}$"))) then
+                invalidArg "currency" "Currency must have three letters"
+            let sort = text "sort" 20 |> Option.defaultValue "newest"
+            if not (Set.contains sort (set ["newest"; "oldest"; "amount-desc"; "amount-asc"])) then invalidArg "sort" "Invalid sort order"
+            let query = {
+                Page = number "page" 1 Int32.MaxValue; PageSize = number "pageSize" 50 200
+                Category = text "category" 100; Search = text "search" 200
+                From = date "from"; To = date "to" |> Option.map (fun d -> d.AddDays 1.0)
+                Currency = currency; MinAmount = amount "minAmount"; MaxAmount = amount "maxAmount"; Sort = sort
+            }
+            if query.From.IsSome && query.To.IsSome && query.From.Value >= query.To.Value then invalidArg "to" "End date must not precede start date"
+            if query.MinAmount.IsSome && query.MaxAmount.IsSome && query.MinAmount.Value > query.MaxAmount.Value then invalidArg "maxAmount" "Maximum must not be below minimum"
+            Ok query
+        with :? ArgumentException as ex -> Error ex.Message
+
     let getExpensesHandler : HttpHandler =
         fun next ctx ->
-            let queryInt name fallback =
-                match ctx.TryGetQueryStringValue name with
-                | Some v -> match Int32.TryParse(v: string) with | true, i -> i | _ -> fallback
-                | None -> fallback
-            let queryDate name = ctx.TryGetQueryStringValue name |> Option.bind tryParseDate
-            let query = {
-                Page = max 1 (queryInt "page" 1)
-                PageSize = queryInt "pageSize" 50 |> max 1 |> min 200
-                Category = ctx.TryGetQueryStringValue "category" |> Option.filter (String.IsNullOrWhiteSpace >> not)
-                Search = ctx.TryGetQueryStringValue "search" |> Option.filter (String.IsNullOrWhiteSpace >> not)
-                From = queryDate "from"
-                // A bare date upper bound is exclusive of the next day, so
-                // "to=2026-07-01" includes the whole of July 1st.
-                To = queryDate "to" |> Option.map (fun t -> if t.TimeOfDay = TimeSpan.Zero then t.AddDays(1.0) else t)
-            }
-            json (Storage.queryExpenses (getUserId ctx) query) next ctx
+            match expenseQuery ctx with
+            | Ok query -> json (Storage.queryExpenses (getUserId ctx) query) next ctx
+            | Error message -> badRequest message next ctx
 
     let putExpenseHandler (id: int) : HttpHandler =
         fun next ctx ->
@@ -177,7 +202,7 @@ module Program =
     let private csvField (value: string) =
         let value = if isNull value then "" else value
         let guarded =
-            if value.Length > 0 && "=+-@\t\r".IndexOf(value[0]) >= 0 then "'" + value
+            if value.Length > 0 && ("=+-@\t\r\n".IndexOf(value[0]) >= 0 || (value.TrimStart().Length > 0 && "=+-@".IndexOf(value.TrimStart()[0]) >= 0)) then "'" + value
             else value
         if guarded.Contains(",") || guarded.Contains("\"") || guarded.Contains("\n") || guarded.Contains("\r") then
             "\"" + guarded.Replace("\"", "\"\"") + "\""
@@ -185,22 +210,19 @@ module Program =
 
     let exportCsvHandler : HttpHandler =
         fun next ctx ->
-            let expenses =
-                Storage.getAllExpenses (getUserId ctx)
-                |> List.sortByDescending (fun e -> e.Date)
-            let sb = System.Text.StringBuilder()
-            sb.AppendLine("Date,Amount,Currency,Category,Merchant,Description") |> ignore
-            for e in expenses do
-                sb.AppendLine(
-                    String.Join(",",
-                        e.Date.ToString("yyyy-MM-ddTHH:mm:ss"),
-                        e.Amount.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                        csvField e.Currency,
-                        csvField e.Category,
-                        csvField e.Merchant,
-                        csvField e.Description)) |> ignore
-            ctx.SetHttpHeader("Content-Disposition", "attachment; filename=\"expenses.csv\"")
-            (setContentType "text/csv; charset=utf-8" >=> setBodyFromString (sb.ToString())) next ctx
+            match expenseQuery ctx with
+            | Error message -> badRequest message next ctx
+            | Ok query ->
+                let expenses = Storage.getFilteredExpenses (getUserId ctx) query
+                let sb = System.Text.StringBuilder()
+                sb.AppendLine("Date,Amount,Currency,Category,Merchant,Description") |> ignore
+                for e in expenses do
+                    sb.AppendLine(
+                        String.Join(",", e.Date.ToString("yyyy-MM-ddTHH:mm:ss"),
+                            e.Amount.ToString(Globalization.CultureInfo.InvariantCulture),
+                            csvField e.Currency, csvField e.Category, csvField e.Merchant, csvField e.Description)) |> ignore
+                ctx.SetHttpHeader("Content-Disposition", "attachment; filename=\"expenses.csv\"")
+                (setContentType "text/csv; charset=utf-8" >=> setBodyFromString (sb.ToString())) next ctx
 
     let getRecurringHandler : HttpHandler =
         fun next ctx -> json (Recurring.detect (Storage.getAllExpenses (getUserId ctx))) next ctx
@@ -218,7 +240,8 @@ module Program =
 
     let deleteBudgetHandler (category: string) : HttpHandler =
         fun next ctx ->
-            if Storage.deleteBudget (getUserId ctx) category then
+            let currency = currencyParam ctx |> Option.defaultValue "USD"
+            if Storage.deleteBudget (getUserId ctx) category currency then
                 json {| status = "success" |} next ctx
             else
                 (setStatusCode 404 >=> json {| error = "Budget not found" |}) next ctx
@@ -232,7 +255,7 @@ module Program =
                 let expenses = DemoData.generate userId DateTime.UtcNow
                 let inserted = Storage.insertExpenses userId expenses
                 for category, limit in DemoData.budgets do
-                    Storage.setBudget userId category limit
+                    Storage.setBudget userId category "USD" limit
                 let anomalies = AnomalyEngine.runAll userId
                 json {| expenses = inserted; budgets = List.length DemoData.budgets; anomalies = anomalies |} next ctx
 
@@ -343,10 +366,12 @@ module Program =
                 | Ok dto ->
                     if not (Validation.isValidString 100 dto.Category) then
                         return! badRequest "Category is required and max 100 chars." next ctx
-                    elif dto.LimitAmount <= 0m then
-                        return! badRequest "Limit must be greater than 0." next ctx
+                    elif not (Validation.isValidAmount dto.LimitAmount) then
+                        return! badRequest "Limit must be between 0 and 100,000,000." next ctx
+                    elif isNull dto.Currency || not (System.Text.RegularExpressions.Regex.IsMatch(dto.Currency, "^[A-Za-z]{3}$")) then
+                        return! badRequest "A three-letter currency is required." next ctx
                     else
-                        Storage.setBudget (getUserId ctx) dto.Category dto.LimitAmount
+                        Storage.setBudget (getUserId ctx) (dto.Category.Trim()) (dto.Currency.ToUpperInvariant()) dto.LimitAmount
                         return! json {| status = "success" |} next ctx
             }
 

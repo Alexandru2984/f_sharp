@@ -7,6 +7,8 @@ open System
 module Recurring =
     type RecurringTransaction = {
         Merchant : string
+        Currency : string
+        NextExpectedDate : DateTime
         Category : string
         AverageAmount : decimal
         Occurrences : int
@@ -27,8 +29,8 @@ module Recurring =
 
     let detect (expenses: Expense list) =
         expenses
-        |> List.groupBy (fun e -> e.Merchant)
-        |> List.choose (fun (merchant, charges) ->
+        |> List.groupBy (fun e -> e.Merchant, e.Currency)
+        |> List.choose (fun ((merchant, currency), charges) ->
             let months = charges |> List.map (fun e -> e.Date.Year, e.Date.Month) |> List.distinct
             if charges.Length < MinOccurrences || months.Length < MinDistinctMonths then None
             else
@@ -42,6 +44,8 @@ module Recurring =
                     else
                         let category = charges |> List.countBy (fun e -> e.Category) |> List.maxBy snd |> fst
                         Some { Merchant = merchant
+                               Currency = currency
+                               NextExpectedDate = (charges |> List.maxBy (fun e -> e.Date)).Date.AddMonths(1)
                                Category = category
                                AverageAmount = Math.Round(decimal mean, 2)
                                Occurrences = charges.Length

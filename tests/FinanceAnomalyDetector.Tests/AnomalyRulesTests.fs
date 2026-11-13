@@ -127,3 +127,20 @@ let ``an unchanged subscription price does not fire`` () =
 [<InlineData(10, "low")>]
 let ``severity thresholds`` (score: int) (expected: string) =
     Assert.Equal(expected, AnomalyRules.getSeverity score)
+
+[<Fact>]
+let ``very large valid ratios cap scores without numeric overflow`` () =
+    let e = mkExpense 99 99999999m "Food" "Shop" (DateTime(2026,6,1,12,0,0))
+    let history = [1..5] |> List.map (fun id -> mkExpense id 0.01m "Food" "Shop" e.Date)
+    Assert.Equal(100,(AnomalyRules.checkMerchantSpike e history).Value.Score)
+    Assert.Equal(100,(AnomalyRules.checkCategoryOutlier e (List.take 3 history)).Value.Score)
+
+[<Fact>]
+let ``engine never compares amounts or duplicates across currencies`` () =
+    let date = DateTime(2026,6,1,12,0,0)
+    let e = mkExpense 1 50m "Food" "Shop" date
+    let other = { e with Id=2; Currency="RON" }
+    Assert.DoesNotContain(AnomalyEngine.detectAll [e;other],fun a -> a.RuleCode="DUPLICATE")
+    let history = [1..8] |> List.map (fun id -> mkExpense id 10m "Food" "Shop" date)
+    let foreign = { e with Id=99; Amount=99999m; Currency="EUR" }
+    Assert.DoesNotContain(AnomalyEngine.detectAll (foreign::history),fun a -> a.ExpenseId=99 && (a.RuleCode="CAT_OUTLIER" || a.RuleCode="MERCHANT_SPIKE"))

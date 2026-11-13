@@ -12,32 +12,50 @@ module AnomalyEngine =
     /// SUB_HIKE runs as a chronological walk per merchant. Keeps a full run
     /// near-linear instead of O(n^2).
     let detectAll (expenses: Expense list) =
-        let byCategory = expenses |> List.groupBy (fun e -> e.Category) |> Map.ofList
-        let byMerchant = expenses |> List.groupBy (fun e -> e.Merchant) |> Map.ofList
+        let byCategory = expenses |> List.groupBy (fun e -> e.Currency, e.Category) |> Map.ofList
+        let byMerchant = expenses |> List.groupBy (fun e -> e.Currency, e.Merchant) |> Map.ofList
         let categoryAggs = byCategory |> Map.map (fun _ group -> AmountAggregate.ofExpenses group)
         let merchantAggs = byMerchant |> Map.map (fun _ group -> AmountAggregate.ofExpenses group)
-
+        let categoryCounts = byMerchant |> Map.map (fun _ group -> group |> List.countBy (fun e -> e.Category) |> List.sortBy (fun (c,n) -> -n,c) |> List.truncate 2)
+        // Prior IDs in a date-ordered set give logarithmic duplicate lookup.
+        let duplicateIds =
+            byMerchant |> Map.toList |> List.collect (fun (_, group) ->
+                group |> List.groupBy (fun e -> e.Amount) |> List.collect (fun (_, charges) ->
+                    let dates = System.Collections.Generic.SortedSet<System.DateTime>()
+                    charges |> List.sortBy (fun e -> e.Id) |> List.choose (fun e ->
+                        let lower = e.Date.AddMinutes(-10.0)
+                        let upper = e.Date.AddMinutes(10.0)
+                        let duplicate = not (Seq.isEmpty (dates.GetViewBetween(lower, upper)))
+                        dates.Add(e.Date) |> ignore
+                        if duplicate then Some e.Id else None))) |> Set.ofList
         let perExpense =
-            expenses
-            |> List.collect (fun e ->
-                let merchantGroup = byMerchant.[e.Merchant]
-                [ checkCategoryOutlierAgg e (AmountAggregate.excluding e.Amount categoryAggs.[e.Category])
-                  checkMerchantSpikeAgg e (AmountAggregate.excluding e.Amount merchantAggs.[e.Merchant])
-                  checkCategoryChange e merchantGroup
-                  checkDuplicate e merchantGroup
-                  checkNightSpending e ]
-                |> List.choose id)
-
-        let subscriptionHikes =
-            byMerchant |> Map.toList |> List.collect (snd >> detectSubscriptionHikes)
-
+            expenses |> List.collect (fun e ->
+                let merchantKey = e.Currency, e.Merchant
+                let counts = categoryCounts.[merchantKey]
+                let categoryChange =
+                    let others = counts |> List.map (fun (c,n) -> c, n - (if c = e.Category then 1 else 0))
+                    if merchantAggs.[merchantKey].N - 1 < 3 then None
+                    else
+                        let main = others |> List.sortBy (fun (c,n) -> -n,c) |> List.head |> fst
+                        if main = e.Category then None
+                        else Some (mkAnomaly e.Id "CAT_CHANGE" 65 (sprintf "Merchant '%s' is usually in '%s' but this is '%s'." e.Merchant main e.Category) "Check for misclassification.")
+                let duplicate =
+                    if Set.contains e.Id duplicateIds then
+                        Some (mkAnomaly e.Id "DUPLICATE" 85 (sprintf "Possible duplicate charge of %.2M at %s within 10 minutes." e.Amount e.Merchant) "Check whether you were charged twice for the same purchase.")
+                    else None
+                [ checkCategoryOutlierAgg e (AmountAggregate.excluding e.Amount categoryAggs.[e.Currency, e.Category])
+                  checkMerchantSpikeAgg e (AmountAggregate.excluding e.Amount merchantAggs.[merchantKey])
+                  categoryChange; duplicate; checkNightSpending e ] |> List.choose id)
+        let subscriptionHikes = byMerchant |> Map.toList |> List.collect (snd >> detectSubscriptionHikes)
         perExpense @ subscriptionHikes
+
+    let private userGates = ConcurrentDictionary<int, obj>()
 
     /// Re-evaluates every rule for the user's full history. Findings the user
     /// already resolved stay resolved: a fresh anomaly matching a resolved
     /// (ExpenseId, RuleCode) pair - or a pre-RuleCode 'LEGACY' resolution for
     /// the same expense - is suppressed instead of resurrected.
-    let runAll userId =
+    let private runUnlocked userId =
         let expenses = Storage.getAllExpenses userId
         let resolvedKeys = Storage.getResolvedAnomalyKeys userId |> Set.ofList
         let isSuppressed (a: Anomaly) =
@@ -48,6 +66,9 @@ module AnomalyEngine =
             |> List.filter (fun a -> not (isSuppressed a))
         Storage.replaceUnresolvedAnomalies userId fresh
         fresh.Length
+
+    let runAll userId =
+        lock (userGates.GetOrAdd(userId, fun _ -> obj())) (fun () -> runUnlocked userId)
 
     // ---- background execution ----
 

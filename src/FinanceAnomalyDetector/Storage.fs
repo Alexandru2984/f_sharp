@@ -92,9 +92,28 @@ module Storage =
         if not (columnExists conn "Anomalies" "RuleCode") then
             conn.Execute("ALTER TABLE Anomalies ADD COLUMN RuleCode TEXT NOT NULL DEFAULT 'LEGACY'") |> ignore
 
+        conn.Execute("CREATE INDEX IF NOT EXISTS IX_Anomalies_User_Expense_Rule ON Anomalies(UserId, ExpenseId, RuleCode, IsResolved)") |> ignore
+
         if not (columnExists conn "Users" "SessionVersion") then
             conn.Execute("ALTER TABLE Users ADD COLUMN SessionVersion TEXT NOT NULL DEFAULT ''") |> ignore
         conn.Execute("UPDATE Users SET SessionVersion = lower(hex(randomblob(32))) WHERE SessionVersion = ''") |> ignore
+
+        // Preserve each legacy budget in the account's dominant currency once.
+        if not (columnExists conn "Budgets" "Currency") then
+            use tx = conn.BeginTransaction()
+            conn.Execute("""
+                CREATE TABLE BudgetsV2 (
+                    UserId INTEGER NOT NULL REFERENCES Users(Id), Category TEXT NOT NULL,
+                    Currency TEXT NOT NULL, LimitAmount DECIMAL NOT NULL,
+                    PRIMARY KEY(UserId, Category, Currency));
+                INSERT INTO BudgetsV2
+                    SELECT b.UserId, b.Category, COALESCE((SELECT e.Currency FROM Expenses e
+                        WHERE e.UserId=b.UserId GROUP BY e.Currency ORDER BY COUNT(*) DESC, e.Currency LIMIT 1), 'USD'), b.LimitAmount
+                    FROM Budgets b;
+                DROP TABLE Budgets;
+                ALTER TABLE BudgetsV2 RENAME TO Budgets;
+            """, transaction = tx) |> ignore
+            tx.Commit()
 
     let private insertExpenseSql = """
         INSERT INTO Expenses (UserId, Amount, Currency, Category, Merchant, Description, Date, CreatedAt)
@@ -137,8 +156,7 @@ module Storage =
 
     /// Paginated, filtered expense listing. Filters are combined with AND;
     /// search matches merchant or description as a substring.
-    let queryExpenses userId (query: ExpenseQuery) =
-        use conn = new SqliteConnection(connectionString)
+    let private expenseFilter userId (query: ExpenseQuery) =
         let conditions = System.Text.StringBuilder("WHERE UserId = @UserId")
         let parameters = DynamicParameters()
         parameters.Add("UserId", userId)
@@ -146,21 +164,46 @@ module Storage =
             conditions.Append(" AND Category = @Category") |> ignore
             parameters.Add("Category", c))
         query.Search |> Option.iter (fun s ->
-            conditions.Append(" AND (Merchant LIKE @Search OR Description LIKE @Search)") |> ignore
-            parameters.Add("Search", "%" + s + "%"))
+            conditions.Append(" AND (Merchant LIKE @Search ESCAPE '\\' OR Description LIKE @Search ESCAPE '\\')") |> ignore
+            parameters.Add("Search", "%" + s.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%"))
         query.From |> Option.iter (fun f ->
             conditions.Append(" AND Date >= @From") |> ignore
             parameters.Add("From", f))
         query.To |> Option.iter (fun t ->
             conditions.Append(" AND Date < @To") |> ignore
             parameters.Add("To", t))
-        let whereClause = conditions.ToString()
+        query.Currency |> Option.iter (fun c ->
+            conditions.Append(" AND Currency = @Currency") |> ignore
+            parameters.Add("Currency", c))
+        query.MinAmount |> Option.iter (fun n ->
+            conditions.Append(" AND CAST(Amount AS NUMERIC) >= @MinAmount") |> ignore
+            parameters.Add("MinAmount", n))
+        query.MaxAmount |> Option.iter (fun n ->
+            conditions.Append(" AND CAST(Amount AS NUMERIC) <= @MaxAmount") |> ignore
+            parameters.Add("MaxAmount", n))
+        conditions.ToString(), parameters
+
+    let private expenseOrder sort =
+        match sort with
+        | "oldest" -> "Date ASC, Id ASC"
+        | "amount-desc" -> "CAST(Amount AS NUMERIC) DESC, Id DESC"
+        | "amount-asc" -> "CAST(Amount AS NUMERIC) ASC, Id DESC"
+        | _ -> "Date DESC, Id DESC"
+
+    let getFilteredExpenses userId (query: ExpenseQuery) =
+        use conn = new SqliteConnection(connectionString)
+        let whereClause, parameters = expenseFilter userId query
+        conn.Query<Expense>(sprintf "SELECT * FROM Expenses %s ORDER BY %s" whereClause (expenseOrder query.Sort), parameters) |> List.ofSeq
+
+    let queryExpenses userId (query: ExpenseQuery) =
+        use conn = new SqliteConnection(connectionString)
+        let whereClause, parameters = expenseFilter userId query
         let total = conn.QuerySingle<int>(sprintf "SELECT COUNT(*) FROM Expenses %s" whereClause, parameters)
         parameters.Add("Limit", query.PageSize)
         parameters.Add("Offset", (int64 query.Page - 1L) * int64 query.PageSize)
         let items =
             conn.Query<Expense>(
-                sprintf "SELECT * FROM Expenses %s ORDER BY Date DESC, Id DESC LIMIT @Limit OFFSET @Offset" whereClause,
+                sprintf "SELECT * FROM Expenses %s ORDER BY %s LIMIT @Limit OFFSET @Offset" whereClause (expenseOrder query.Sort),
                 parameters)
             |> List.ofSeq
         { Items = items; Total = total; Page = query.Page; PageSize = query.PageSize }
@@ -200,14 +243,28 @@ module Storage =
         |> Seq.map (fun k -> k.ExpenseId, k.RuleCode)
         |> List.ofSeq
 
-    /// Atomically swaps the user's unresolved anomalies for a fresh detection run.
+    /// Synchronize findings atomically, preserving IDs and concurrent dismissals.
     let replaceUnresolvedAnomalies userId (anomalies: Anomaly list) =
         use conn = new SqliteConnection(connectionString)
         conn.Open()
         use tx = conn.BeginTransaction()
-        conn.Execute("DELETE FROM Anomalies WHERE UserId = @UserId AND IsResolved = 0", {| UserId = userId |}, tx) |> ignore
+        conn.Execute("CREATE TEMP TABLE FreshKeys (ExpenseId INTEGER, RuleCode TEXT, PRIMARY KEY(ExpenseId, RuleCode))", transaction = tx) |> ignore
         for anomaly in anomalies do
-            conn.Execute(insertAnomalySql, {| anomaly with UserId = userId |}, tx) |> ignore
+            let parameters = {| anomaly with UserId = userId |}
+            conn.Execute("INSERT OR IGNORE INTO FreshKeys VALUES (@ExpenseId, @RuleCode)", parameters, tx) |> ignore
+            conn.Execute("""
+                UPDATE Anomalies SET Score=@Score, Severity=@Severity, Reason=@Reason, Recommendation=@Recommendation
+                WHERE UserId=@UserId AND ExpenseId=@ExpenseId AND RuleCode=@RuleCode AND IsResolved=0;
+                INSERT INTO Anomalies (UserId, ExpenseId, RuleCode, Score, Severity, Reason, Recommendation, DetectedAt, IsResolved)
+                SELECT @UserId, @ExpenseId, @RuleCode, @Score, @Severity, @Reason, @Recommendation, @DetectedAt, 0
+                WHERE EXISTS (SELECT 1 FROM Expenses WHERE Id=@ExpenseId AND UserId=@UserId)
+                AND NOT EXISTS (SELECT 1 FROM Anomalies WHERE UserId=@UserId AND ExpenseId=@ExpenseId
+                    AND (RuleCode=@RuleCode OR (RuleCode='LEGACY' AND IsResolved=1)));
+            """, parameters, tx) |> ignore
+        conn.Execute("""DELETE FROM Anomalies WHERE UserId=@UserId AND IsResolved=0
+            AND NOT EXISTS (SELECT 1 FROM FreshKeys k WHERE k.ExpenseId=Anomalies.ExpenseId AND k.RuleCode=Anomalies.RuleCode)""",
+            {| UserId = userId |}, tx) |> ignore
+        conn.Execute("DROP TABLE FreshKeys", transaction = tx) |> ignore
         tx.Commit()
 
     let resolveAnomaly userId (id: int) =
@@ -219,14 +276,14 @@ module Storage =
         use conn = new SqliteConnection(connectionString)
         conn.Query<Anomaly>("SELECT * FROM Anomalies WHERE UserId = @UserId AND IsResolved = 0 ORDER BY DetectedAt DESC LIMIT 100", {| UserId = userId |}) |> List.ofSeq
 
-    let setBudget userId (category: string) (limit: decimal) =
+    let setBudget userId (category: string) (currency: string) (limit: decimal) =
         use conn = new SqliteConnection(connectionString)
-        let sql = "INSERT OR REPLACE INTO Budgets (UserId, Category, LimitAmount) VALUES (@UserId, @Category, @LimitAmount)"
-        conn.Execute(sql, {| UserId = userId; Category = category; LimitAmount = limit |}) |> ignore
+        let sql = "INSERT INTO Budgets (UserId, Category, Currency, LimitAmount) VALUES (@UserId, @Category, @Currency, @LimitAmount) ON CONFLICT(UserId, Category, Currency) DO UPDATE SET LimitAmount=excluded.LimitAmount"
+        conn.Execute(sql, {| UserId = userId; Category = category; Currency = currency; LimitAmount = limit |}) |> ignore
 
-    let deleteBudget userId (category: string) =
+    let deleteBudget userId (category: string) (currency: string) =
         use conn = new SqliteConnection(connectionString)
-        conn.Execute("DELETE FROM Budgets WHERE UserId = @UserId AND Category = @Category", {| UserId = userId; Category = category |}) > 0
+        conn.Execute("DELETE FROM Budgets WHERE UserId = @UserId AND Category = @Category AND Currency = @Currency", {| UserId = userId; Category = category; Currency = currency |}) > 0
 
     let getBudgets userId =
         use conn = new SqliteConnection(connectionString)

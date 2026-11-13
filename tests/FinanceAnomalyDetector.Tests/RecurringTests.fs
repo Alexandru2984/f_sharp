@@ -43,3 +43,12 @@ let ``category is the most frequent one for the merchant`` () =
           mkExpense 3 30m "Bills" "PowerCo" (DateTime(2026, 3, 1)) ]
     let r = Assert.Single(Recurring.detect expenses)
     Assert.Equal("Utilities", r.Category)
+
+[<Fact>]
+let ``recurring charges distinguish currencies and show next monthly date`` () =
+    let charges = [1..3] |> List.map(fun month -> mkExpense month 20m "Services" "App" (DateTime(2026,month,28)))
+    let mixed = charges |> List.mapi(fun i e -> if i=2 then { e with Currency="RON" } else e)
+    Assert.Empty(Recurring.detect mixed)
+    let recurring = Assert.Single(Recurring.detect charges)
+    Assert.Equal("USD", recurring.Currency)
+    Assert.Equal(DateTime(2026,4,28),recurring.NextExpectedDate)

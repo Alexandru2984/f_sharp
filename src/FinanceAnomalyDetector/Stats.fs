@@ -79,9 +79,10 @@ module Stats =
         budgets |> List.map (fun b ->
             let spent =
                 expenses
-                |> List.filter (fun e -> e.Category = b.Category && e.Date.Month = now.Month && e.Date.Year = now.Year)
+                |> List.filter (fun e -> e.Currency = b.Currency && e.Category = b.Category && e.Date.Month = now.Month && e.Date.Year = now.Year)
                 |> List.sumBy (fun e -> e.Amount)
             {| Category = b.Category
+               Currency = b.Currency
                Limit = b.LimitAmount
                Spent = spent
                Percentage = if b.LimitAmount = 0m then 0m else Math.Round((spent / b.LimitAmount) * 100m, 1) |})
@@ -119,7 +120,7 @@ module Stats =
 
         let previousMonth =
             match DateTime.TryParseExact(month + "-01", "yyyy-MM-dd", Globalization.CultureInfo.InvariantCulture, Globalization.DateTimeStyles.None) with
-            | true, d -> d.AddMonths(-1).ToString("yyyy-MM")
+            | true, d when d.Year > 1 -> d.AddMonths(-1).ToString("yyyy-MM")
             | _ -> ""
         let previousTotal =
             expenses
@@ -187,7 +188,8 @@ module Stats =
 
     let getBudgetStatus userId currencyOpt =
         let expenses = Storage.getAllExpenses userId
-        computeBudgetStatus DateTime.UtcNow (Storage.getBudgets userId) (inCurrency (resolveCurrency currencyOpt expenses) expenses)
+        let currency = resolveCurrency currencyOpt expenses
+        computeBudgetStatus DateTime.UtcNow (Storage.getBudgets userId |> List.filter (fun b -> b.Currency = currency)) (inCurrency currency expenses)
 
     let getMonthlyReport userId (month: string) currencyOpt =
         let expenses = Storage.getAllExpenses userId

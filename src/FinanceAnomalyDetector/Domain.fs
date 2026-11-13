@@ -31,6 +31,7 @@ type Anomaly = {
 
 [<CLIMutable>]
 type Budget = {
+    Currency : string
     UserId : int
     Category : string
     LimitAmount : decimal
@@ -72,6 +73,10 @@ type ExpenseQuery = {
     Search : string option
     From : DateTime option
     To : DateTime option
+    Currency : string option
+    MinAmount : decimal option
+    MaxAmount : decimal option
+    Sort : string
 }
 
 type ExpensePage = {

@@ -75,7 +75,7 @@ module AnomalyRules =
         elif n >= 3 then
             let avg = agg.SumDec / decimal n
             if avg > 0m && expense.Amount > avg * 3m then
-                let score = min 100 (int ((expense.Amount / avg) * 10m) + 50)
+                let score = int (min 100m ((expense.Amount / avg) * 10m + 50m))
                 Some (mkAnomaly expense.Id "CAT_OUTLIER" score
                         (sprintf "Expense is %.1fx higher than the category average." (float (expense.Amount / avg)))
                         "Review this transaction and check if it was intentional.")
@@ -86,7 +86,7 @@ module AnomalyRules =
     let checkCategoryOutlier (expense: Expense) (history: Expense list) =
         let agg =
             history
-            |> List.filter (fun e -> e.Category = expense.Category && e.Id <> expense.Id)
+            |> List.filter (fun e -> e.Currency = expense.Currency && e.Category = expense.Category && e.Id <> expense.Id)
             |> AmountAggregate.ofExpenses
         checkCategoryOutlierAgg expense agg
 
@@ -98,7 +98,7 @@ module AnomalyRules =
             let avg = agg.SumDec / decimal agg.N
             if avg = 0m then None
             elif expense.Amount > avg * 4m then
-                let score = min 100 (int ((expense.Amount / avg) * 10m) + 40)
+                let score = int (min 100m ((expense.Amount / avg) * 10m + 40m))
                 Some (mkAnomaly expense.Id "MERCHANT_SPIKE" score
                         (sprintf "Unusually large amount for merchant %s." expense.Merchant)
                         "Verify the purchase amount.")
@@ -108,13 +108,13 @@ module AnomalyRules =
     let checkMerchantSpike (expense: Expense) (history: Expense list) =
         let agg =
             history
-            |> List.filter (fun e -> e.Merchant = expense.Merchant && e.Id <> expense.Id)
+            |> List.filter (fun e -> e.Currency = expense.Currency && e.Merchant = expense.Merchant && e.Id <> expense.Id)
             |> AmountAggregate.ofExpenses
         checkMerchantSpikeAgg expense agg
 
     /// CAT_CHANGE: merchant appears under a category it normally isn't in.
     let checkCategoryChange (expense: Expense) (history: Expense list) =
-        let merchantHistory = history |> List.filter (fun e -> e.Merchant = expense.Merchant && e.Id <> expense.Id)
+        let merchantHistory = history |> List.filter (fun e -> e.Currency = expense.Currency && e.Merchant = expense.Merchant && e.Id <> expense.Id)
         if merchantHistory.Length < 3 then None
         else
             let categories = merchantHistory |> List.countBy (fun e -> e.Category) |> List.sortByDescending snd
@@ -130,6 +130,7 @@ module AnomalyRules =
     let checkDuplicate (expense: Expense) (history: Expense list) =
         let isDuplicateOf (e: Expense) =
             e.Id < expense.Id
+            && e.Currency = expense.Currency
             && e.Merchant = expense.Merchant
             && e.Amount = expense.Amount
             && abs (e.Date - expense.Date).TotalMinutes <= 10.0
@@ -141,7 +142,7 @@ module AnomalyRules =
 
     let private mkSubHike (expense: Expense) (usualAmount: decimal) =
         if usualAmount > 0m && expense.Amount > usualAmount * 1.2m && expense.Amount - usualAmount > 1m then
-            let pct = int (((expense.Amount / usualAmount) - 1m) * 100m)
+            let pct = int (min (decimal Int32.MaxValue) (((expense.Amount / usualAmount) - 1m) * 100m))
             Some (mkAnomaly expense.Id "SUB_HIKE" 60
                     (sprintf "Recurring charge at %s is %d%% above its usual %.2M." expense.Merchant pct usualAmount)
                     "Check whether this subscription's price increased.")
@@ -195,7 +196,7 @@ module AnomalyRules =
         let mutable sumSquares = 0.0
         let mutable months = Set.empty
         for e in history do
-            if e.Merchant = expense.Merchant && e.Id <> expense.Id && e.Date < expense.Date then
+            if e.Currency = expense.Currency && e.Merchant = expense.Merchant && e.Id <> expense.Id && e.Date < expense.Date then
                 let v = float e.Amount
                 n <- n + 1
                 sum <- sum + v

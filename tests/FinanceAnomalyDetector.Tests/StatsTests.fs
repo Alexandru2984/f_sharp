@@ -71,7 +71,7 @@ let ``category breakdown sums per category, largest first`` () =
 
 [<Fact>]
 let ``budget status computes spent and percentage for the current month`` () =
-    let budgets = [ { UserId = 1; Category = "Food"; LimitAmount = 100m } ]
+    let budgets = [ { Currency = "USD"; UserId = 1; Category = "Food"; LimitAmount = 100m } ]
     let status = Stats.computeBudgetStatus now budgets sample
     let food = Assert.Single(status)
     Assert.Equal(80m, food.Spent) // only June's Food expenses
@@ -79,7 +79,7 @@ let ``budget status computes spent and percentage for the current month`` () =
 
 [<Fact>]
 let ``zero-limit budgets do not divide by zero`` () =
-    let budgets = [ { UserId = 1; Category = "Food"; LimitAmount = 0m } ]
+    let budgets = [ { Currency = "USD"; UserId = 1; Category = "Food"; LimitAmount = 0m } ]
     let status = Stats.computeBudgetStatus now budgets sample
     Assert.Equal(0m, (Assert.Single status).Percentage)
 

@@ -61,7 +61,7 @@ let ``queryExpenses paginates with a stable total`` () =
     let userId = freshUser ()
     for i in 1..25 do
         Storage.insertExpense userId (mkDto (decimal i) "Food" "M" (DateTime(2026, 6, 1).AddDays(float i))) |> ignore
-    let query = { Page = 2; PageSize = 10; Category = None; Search = None; From = None; To = None }
+    let query = { Page = 2; PageSize = 10; Category = None; Search = None; From = None; To = None; Currency = None; MinAmount = None; MaxAmount = None; Sort = "newest" }
     let page = Storage.queryExpenses userId query
     Assert.Equal(25, page.Total)
     Assert.Equal(10, page.Items.Length)
@@ -73,7 +73,7 @@ let ``queryExpenses filters by category, search and date range`` () =
     Storage.insertExpense userId (mkDto 10m "Food" "KFC" (DateTime(2026, 6, 1))) |> ignore
     Storage.insertExpense userId (mkDto 20m "Travel" "Uber" (DateTime(2026, 6, 5))) |> ignore
     Storage.insertExpense userId (mkDto 30m "Food" "Cafe Luna" (DateTime(2026, 7, 1))) |> ignore
-    let baseQuery = { Page = 1; PageSize = 50; Category = None; Search = None; From = None; To = None }
+    let baseQuery = { Page = 1; PageSize = 50; Category = None; Search = None; From = None; To = None; Currency = None; MinAmount = None; MaxAmount = None; Sort = "newest" }
 
     Assert.Equal(2, (Storage.queryExpenses userId { baseQuery with Category = Some "Food" }).Total)
     Assert.Equal(1, (Storage.queryExpenses userId { baseQuery with Search = Some "luna" }).Total)
@@ -135,12 +135,12 @@ let ``resolved anomalies are never resurrected by a re-run`` () =
 [<Fact>]
 let ``budgets upsert and delete`` () =
     let userId = freshUser ()
-    Storage.setBudget userId "Food" 100m
-    Storage.setBudget userId "Food" 250m
+    Storage.setBudget userId "Food" "USD" 100m
+    Storage.setBudget userId "Food" "USD" 250m
     let budget = Assert.Single(Storage.getBudgets userId)
     Assert.Equal(250m, budget.LimitAmount)
-    Assert.True(Storage.deleteBudget userId "Food")
-    Assert.False(Storage.deleteBudget userId "Food")
+    Assert.True(Storage.deleteBudget userId "Food" "USD")
+    Assert.False(Storage.deleteBudget userId "Food" "USD")
 
 [<Fact>]
 let ``password changes and global logout rotate persistent session version`` () =
@@ -157,6 +157,58 @@ let ``password changes and global logout rotate persistent session version`` () 
 let ``extreme page numbers do not overflow into first-page results`` () =
     let userId = freshUser ()
     Storage.insertExpense userId (mkDto 1m "Food" "Shop" DateTime.UtcNow) |> ignore
-    let page = Storage.queryExpenses userId { Page = Int32.MaxValue; PageSize = 200; Category = None; Search = None; From = None; To = None }
+    let page = Storage.queryExpenses userId { Page = Int32.MaxValue; PageSize = 200; Category = None; Search = None; From = None; To = None; Currency = None; MinAmount = None; MaxAmount = None; Sort = "newest" }
     Assert.Empty(page.Items)
     Assert.Equal(1, page.Total)
+
+[<Fact>]
+let ``anomaly IDs remain stable across unchanged runs`` () =
+    let userId = freshUser ()
+    Storage.insertExpense userId (mkDto 10m "Other" "Night" (DateTime(2026,6,1,2,0,0))) |> ignore
+    AnomalyEngine.runAll userId |> ignore
+    let first = (Assert.Single(Storage.getAnomalies userId)).Id
+    AnomalyEngine.runAll userId |> ignore
+    Assert.Equal(first,(Assert.Single(Storage.getAnomalies userId)).Id)
+
+[<Fact>]
+let ``budgets and filters keep currencies separate and search wildcards literal`` () =
+    let userId = freshUser ()
+    Storage.setBudget userId "Food" "RON" 200m
+    Storage.setBudget userId "Food" "EUR" 50m
+    Assert.Equal(2,(Storage.getBudgets userId).Length)
+    Storage.deleteBudget userId "Food" "EUR" |> ignore
+    Assert.Equal("RON",(Assert.Single(Storage.getBudgets userId)).Currency)
+    for currency,amount,merchant in ["RON",20m,"Discount 10%";"RON",50m,"Other";"EUR",20m,"Other"] do
+        Storage.insertExpense userId { mkDto amount "Food" merchant DateTime.UtcNow with Currency=currency } |> ignore
+    let query = { Page=1; PageSize=10; Category=None; Search=None; From=None; To=None; Currency=Some "RON"; MinAmount=Some 25m; MaxAmount=None; Sort="amount-desc" }
+    Assert.Equal(50m,(Assert.Single((Storage.queryExpenses userId query).Items)).Amount)
+    let search = { query with Currency=None; MinAmount=None; Search=Some "%" }
+    Assert.Equal("Discount 10%",(Assert.Single((Storage.queryExpenses userId search).Items)).Merchant)
+
+[<Fact>]
+let ``legacy budgets migrate to dominant currency without losing limits`` () =
+    let original = Storage.connectionString
+    let legacyPath = Path.Combine(Path.GetTempPath(), sprintf "finance-legacy-%O.db" (Guid.NewGuid()))
+    try
+        use connection = new Microsoft.Data.Sqlite.SqliteConnection(sprintf "Data Source=%s" legacyPath)
+        connection.Open()
+        use command = connection.CreateCommand()
+        command.CommandText <- """
+            CREATE TABLE Users(Id INTEGER PRIMARY KEY, Username TEXT, PasswordHash TEXT, CreatedAt DATETIME);
+            INSERT INTO Users VALUES(1,'legacy','hash','2026-01-01');
+            CREATE TABLE Budgets(UserId INTEGER,Category TEXT,LimitAmount DECIMAL,PRIMARY KEY(UserId,Category));
+            INSERT INTO Budgets VALUES(1,'Food',150);
+        """
+        command.ExecuteNonQuery() |> ignore
+        Storage.configure legacyPath
+        Storage.initDb()
+        let budget = Assert.Single(Storage.getBudgets 1)
+        Assert.Equal(150m,budget.LimitAmount)
+        Assert.Equal("USD",budget.Currency)
+        Assert.False(String.IsNullOrEmpty (Storage.getUserById 1).Value.SessionVersion)
+        Storage.initDb() // migration is idempotent
+        Assert.Single(Storage.getBudgets 1) |> ignore
+    finally
+        Storage.connectionString <- original
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools()
+        File.Delete(legacyPath)
