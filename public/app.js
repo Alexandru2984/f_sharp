@@ -29,7 +29,9 @@ const app = {
         currency: '',
         report: null,
         reportMonth: new Date().toISOString().slice(0, 7),
-        filters: { search: '', category: '', from: '', to: '' },
+        filters: { search: '', category: '', from: '', to: '', currency: '', minAmount: '', maxAmount: '', sort: 'newest' },
+        insights: null,
+        anomalySeverity: '',
         isRegistering: false,
         username: null
     },
@@ -48,8 +50,10 @@ const app = {
     },
 
     async fetchAPI(url, options = {}) {
-        const res = await fetch(url, options);
+        const isRead = !options.method || options.method === 'GET';
+        const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store', ...(isRead ? { signal: this.pageAbort?.signal } : {}), ...options });
         if (res.status === 401 && url !== '/api/login') {
+            this.resetPrivateState?.();
             this.showPage('login');
             throw new Error('Unauthorized');
         }
@@ -69,8 +73,7 @@ const app = {
         try {
             return await fn();
         } catch (e) {
-            if (e.message !== 'Unauthorized') this.toast(e.message, 'error');
-            throw e;
+            if (e.message !== 'Unauthorized' && e.name !== 'AbortError') this.toast(e.message, 'error');
         }
     },
 
@@ -90,7 +93,9 @@ const app = {
     },
 
     setNavVisible(visible) {
-        document.querySelector('.links').style.display = visible ? 'block' : 'none';
+        document.querySelector('.links').hidden = !visible;
+        const menu = document.getElementById('menu-toggle');
+        if (menu) menu.hidden = !visible;
     },
 
     setActiveNav(page) {
@@ -105,7 +110,8 @@ const app = {
         try {
             const me = await this.fetchAPI('/api/me');
             this.state.username = me.username;
-            this.showPage('dashboard');
+            const target = location.hash.slice(1);
+            this.showPage(['dashboard','expenses','import','reports','budgets','insights','subscriptions','account'].includes(target) ? target : 'dashboard');
         } catch {
             this.showPage('login');
         }
@@ -113,46 +119,67 @@ const app = {
 
     async showPage(page) {
         const content = document.getElementById('app-content');
+        if (!['dashboard','expenses','import','reports','budgets','insights','subscriptions','account','login'].includes(page)) page = 'dashboard';
+        this.pageAbort?.abort();
+        this.pageAbort = new AbortController();
+        const navigationId = this.navigationId = (this.navigationId || 0) + 1;
+        if (page !== 'login' && location.hash !== '#' + page) history.pushState(null, '', '#' + page);
         this.currentPage = page;
+        document.querySelector('.navbar').classList.remove('menu-open');
+        document.getElementById('menu-toggle')?.setAttribute('aria-expanded', 'false');
         this.destroyCharts();
         this.closeModal();
-        content.innerHTML = '<p>Loading...</p>';
+        content.setAttribute('aria-busy', 'true');
+        content.innerHTML = '<div class="loading-state" role="status">Loading your workspace…</div>';
         this.setNavVisible(page !== 'login');
         this.setActiveNav(page);
         const titles = {
             dashboard: 'Dashboard', expenses: 'Expenses', import: 'Add Data',
-            budgets: 'Budgets', reports: 'Reports', account: 'Account', login: 'Sign In'
+            budgets: 'Budgets', reports: 'Reports', insights: 'Insights', subscriptions: 'Subscriptions', account: 'Account', login: 'Sign In'
         };
         document.title = `${titles[page] || 'App'} · Finance Anomaly Detector`;
 
         try {
             if (page === 'dashboard') {
                 await this.loadDashboardData();
+                if (navigationId !== this.navigationId) return;
                 this.renderDashboard(content);
             } else if (page === 'expenses') {
                 await this.loadExpenses();
+                if (navigationId !== this.navigationId) return;
                 this.renderExpensesPage(content);
             } else if (page === 'import') {
                 this.renderImportPage(content);
             } else if (page === 'budgets') {
-                const [budgets, categories] = await Promise.all([
-                    this.fetchAPI('/api/budgets'), this.fetchAPI('/api/categories')
+                const [budgets, categories, currencies] = await Promise.all([
+                    this.fetchAPI('/api/budgets' + this.currencyQS()), this.fetchAPI('/api/categories' + this.currencyQS()), this.fetchAPI('/api/currencies')
                 ]);
-                this.state.budgets = budgets;
-                this.state.categories = categories;
+                if (navigationId !== this.navigationId) return;
+                Object.assign(this.state, { budgets, categories, currencies });
                 this.renderBudgetsPage(content);
+            } else if (page === 'insights' || page === 'subscriptions') {
+                const [insights, currencies] = await Promise.all([this.fetchAPI('/api/insights' + this.currencyQS()), this.fetchAPI('/api/currencies')]);
+                if (navigationId !== this.navigationId) return;
+                Object.assign(this.state, { insights, currencies });
+                if (page === 'insights') this.renderInsightsPage(content);
+                else this.renderSubscriptionsPage(content);
             } else if (page === 'reports') {
                 await this.loadReport();
+                if (navigationId !== this.navigationId) return;
                 this.renderReportsPage(content);
             } else if (page === 'account') {
                 this.renderAccountPage(content);
             } else if (page === 'login') {
                 this.renderLoginPage(content);
             }
+            if (navigationId === this.navigationId) this.enhancePage?.();
         } catch (e) {
+            if (navigationId !== this.navigationId || e.name === 'AbortError') return;
             if (e.message !== 'Unauthorized') {
                 content.innerHTML = `<p style="color:var(--error-color)">Failed to load page: ${escapeHTML(e.message)}</p>`;
             }
+        } finally {
+            if (navigationId === this.navigationId) content.setAttribute('aria-busy', 'false');
         }
     },
 
@@ -183,6 +210,7 @@ const app = {
         if (f.category) params.set('category', f.category);
         if (f.from) params.set('from', f.from);
         if (f.to) params.set('to', f.to);
+        for (const key of ['currency','minAmount','maxAmount','sort']) if (f[key]) params.set(key, f[key]);
         const [expensePage, categories] = await Promise.all([
             this.fetchAPI('/api/expenses?' + params.toString()),
             this.fetchAPI('/api/categories')
@@ -237,10 +265,10 @@ const app = {
         });
     },
 
-    async deleteBudget(category) {
+    async deleteBudget(category, currency) {
         if (!confirm(`Remove the budget for "${category}"?`)) return;
         await this.guard(async () => {
-            await this.fetchAPI(`/api/budgets/${encodeURIComponent(category)}`, { method: 'DELETE' });
+            await this.fetchAPI(`/api/budgets/${encodeURIComponent(category)}?currency=${encodeURIComponent(currency)}`, { method: 'DELETE' });
             this.toast('Budget removed.');
             await this.showPage('budgets');
         });
@@ -304,13 +332,15 @@ const app = {
                 body: JSON.stringify(data)
             });
             this.toast('Expense saved.');
-            form.reset();
+            if (!document.getElementById('modal-backdrop').classList.contains('hidden')) { this.closeModal(); await this.showPage('expenses'); }
+            else { form.reset(); this.enhancePage?.(); }
         });
     },
 
     async submitCsv(form) {
         const file = form.querySelector('input[type=file]').files[0];
         if (!file) return;
+        if (file.size > 5 * 1024 * 1024) { this.toast('File exceeds the 5 MB limit.', 'error'); return; }
         const formData = new FormData();
         formData.append('file', file);
         const resultEl = document.getElementById('csvResult');
@@ -330,7 +360,8 @@ const app = {
         const data = {
             userId: 0,
             category: form.category.value,
-            limitAmount: parseFloat(form.limit.value)
+            limitAmount: parseFloat(form.limit.value),
+            currency: form.currency.value
         };
         await this.guard(async () => {
             await this.fetchAPI('/api/budgets', {
@@ -392,15 +423,19 @@ const app = {
     },
 
     async logout() {
-        await fetch('/api/logout', { method: 'POST' });
-        this.state.username = null;
-        this.showPage('login');
+        await this.guard(async () => {
+            await this.fetchAPI('/api/logout', { method: 'POST' });
+            this.resetPrivateState();
+            history.replaceState(null, '', location.pathname);
+            this.showPage('login');
+        });
     },
 
     // ---- rendering ----
 
     renderDashboard(el) {
-        const { stats, anomalies, expensePage, categories, trends, budgets } = this.state;
+        const { stats, anomalies: allAnomalies, expensePage, categories, trends, budgets } = this.state;
+        const anomalies = allAnomalies.filter(a => !this.state.anomalySeverity || a.severity.toLowerCase() === this.state.anomalySeverity);
 
         if (expensePage.total === 0) {
             el.innerHTML = `
@@ -437,7 +472,7 @@ const app = {
 
         el.innerHTML = `
             <div class="flex-between">
-                <h2>Dashboard Overview</h2>
+                <div><p class="eyebrow">Your financial pulse</p><h1>Dashboard overview</h1></div>
                 <div style="display:flex; gap: 1rem; align-items:center;">
                     ${currencySelector}
                     <button class="btn btn-outline" data-page="budgets">Budgets</button>
@@ -472,12 +507,12 @@ const app = {
             </div>
             ` : ''}
 
-            <div class="grid-3" style="grid-template-columns: 2fr 1fr;">
+            <div class="grid-3 chart-grid">
                 <div class="chart-container"><canvas id="trendChart"></canvas></div>
                 <div class="chart-container"><canvas id="catChart"></canvas></div>
             </div>
 
-            <h3>Open Anomalies</h3>
+            <div class="flex-between"><h2>Open anomalies</h2><label class="currency-control">Severity<select data-select="severity" aria-label="Filter anomalies by severity"><option value="">All severities</option>${['critical','high','medium','low'].map(severity => `<option value="${severity}" ${this.state.anomalySeverity===severity?'selected':''}>${severity}</option>`).join('')}</select></label></div>
             <div class="table-container">
                 <table>
                     <thead><tr><th>Detected</th><th>Rule</th><th>Score</th><th>Severity</th><th>Reason</th><th>Recommendation</th><th></th></tr></thead>
@@ -538,7 +573,7 @@ const app = {
                         fill: false
                     }]
                 },
-                options: { responsive: true, plugins: { title: { display: true, text: 'Spending Trends', color: '#fff' }, legend: { labels: { color: '#fff' } } }, scales: { y: { ticks: { color: '#fff' } }, x: { ticks: { color: '#fff' } } } }
+                options: { responsive: true, plugins: { title: { display: true, text: 'Spending Trends', color: getComputedStyle(document.documentElement).getPropertyValue('--text-secondary') }, legend: { labels: { color: getComputedStyle(document.documentElement).getPropertyValue('--text-secondary') } } }, scales: { y: { ticks: { color: getComputedStyle(document.documentElement).getPropertyValue('--text-secondary') } }, x: { ticks: { color: getComputedStyle(document.documentElement).getPropertyValue('--text-secondary') } } } }
             }));
         }
         if (categories.length > 0) {
@@ -551,7 +586,7 @@ const app = {
                         backgroundColor: ['#bb86fc', '#03dac6', '#cf6679', '#f2c94c', '#4a148c', '#3700b3']
                     }]
                 },
-                options: { responsive: true, plugins: { title: { display: true, text: 'Expenses by Category', color: '#fff' }, legend: { labels: { color: '#fff' } } } }
+                options: { responsive: true, plugins: { title: { display: true, text: 'Expenses by Category', color: getComputedStyle(document.documentElement).getPropertyValue('--text-secondary') }, legend: { labels: { color: getComputedStyle(document.documentElement).getPropertyValue('--text-secondary') } } } }
             }));
         }
     },
@@ -611,13 +646,13 @@ const app = {
 
     renderImportPage(el) {
         el.innerHTML = `
-            <h2>Add Data</h2>
+            <h1>Add an expense</h1>
             <div class="two-col">
                 <div class="card">
                     <h3 style="margin-bottom:1rem;">Manual Entry</h3>
                     <form data-form="manual-expense">
                         <div class="form-group"><label>Amount</label><input type="number" step="0.01" name="amount" required></div>
-                        <div class="form-group"><label>Currency</label><input type="text" name="currency" value="USD" required></div>
+                        <div class="form-group"><label>Currency</label><input type="text" name="currency" value="${escapeHTML(this.state.currency || this.state.stats?.currency || 'USD')}" minlength="3" maxlength="3" pattern="[A-Za-z]{3}" required></div>
                         <div class="form-group"><label>Category</label><input type="text" name="category" required></div>
                         <div class="form-group"><label>Merchant</label><input type="text" name="merchant" required></div>
                         <div class="form-group"><label>Description</label><input type="text" name="description"></div>
@@ -633,6 +668,7 @@ const app = {
                             <input type="file" name="file" accept=".csv" required>
                         </div>
                         <button type="submit" class="btn">Upload CSV</button>
+                        <button type="button" class="btn btn-outline" data-action="download-template">Download template</button>
                     </form>
                     <div id="csvResult" style="margin-top: 1rem;"></div>
                 </div>
@@ -694,7 +730,7 @@ const app = {
 
         el.innerHTML = `
             <div class="flex-between">
-                <h2>Monthly Report</h2>
+                <h1>Monthly report</h1>
                 <form data-form="report-month" style="display:flex; gap:0.5rem; align-items:center;">
                     ${currencySelector}
                     <input type="month" name="month" value="${escapeHTML(reportMonth)}">
@@ -753,13 +789,13 @@ const app = {
             <p style="color:var(--text-secondary); margin-bottom:1rem;">Stable charges detected across 3+ months — your subscriptions, rent and utilities.</p>
             <div class="table-container">
                 <table>
-                    <thead><tr><th>Merchant</th><th>Category</th><th>Avg Amount</th><th>Charges</th><th>Months</th><th>Last Seen</th></tr></thead>
+                    <thead><tr><th>Merchant</th><th>Category</th><th>Avg Amount / Currency</th><th>Charges</th><th>Months</th><th>Last Seen</th></tr></thead>
                     <tbody>
                         ${recurring.map(r => `
                             <tr>
                                 <td>${escapeHTML(r.merchant)}</td>
                                 <td>${escapeHTML(r.category)}</td>
-                                <td>${fmtMoney(r.averageAmount)}</td>
+                                <td>${fmtMoney(r.averageAmount)} ${escapeHTML(r.currency)}</td>
                                 <td>${r.occurrences}</td>
                                 <td>${r.monthsActive}</td>
                                 <td>${new Date(r.lastDate).toLocaleDateString()}</td>
@@ -774,7 +810,8 @@ const app = {
 
     renderAccountPage(el) {
         el.innerHTML = `
-            <h2>Account</h2>
+            <h1>Account &amp; security</h1>
+            <div class="card" style="margin-top:2rem; max-width:500px;"><h3>Sessions</h3><p>Changing your password signs out your other devices. You can also revoke every active session immediately.</p><button class="btn btn-danger" data-action="revoke-sessions">Sign out all devices</button></div>
             <div class="card" style="margin-top:2rem; max-width:500px;">
                 <h3 style="margin-bottom:1rem;">Signed in as</h3>
                 <p style="font-size:1.25rem; font-weight:bold;">${escapeHTML(this.state.username)}</p>
@@ -821,7 +858,7 @@ const app = {
 
 // ---- event delegation ----
 
-document.addEventListener('click', e => {
+document.addEventListener('click', async e => {
     const pageLink = e.target.closest('[data-page]');
     if (pageLink) {
         e.preventDefault();
@@ -840,14 +877,22 @@ document.addEventListener('click', e => {
         case 'resolve-anomaly': app.resolveAnomaly(id); break;
         case 'edit-expense': app.openEditModal(id); break;
         case 'delete-expense': app.deleteExpense(id); break;
-        case 'delete-budget': app.deleteBudget(actionEl.dataset.category); break;
+        case 'delete-budget': app.deleteBudget(actionEl.dataset.category, actionEl.dataset.currency); break;
+        case 'copy-expense': app.copyExpense(id); break;
+        case 'revoke-sessions': app.revokeSessions(); break;
+        case 'download-template': app.downloadTemplate(); break;
+        case 'period-month': app.applyPeriod('month'); break;
+        case 'period-last30': app.applyPeriod('last30'); break;
+        case 'period-year': app.applyPeriod('year'); break;
+        case 'toggle-theme': app.toggleTheme(); break;
+        case 'toggle-menu': app.toggleMenu(); break;
         case 'close-modal': app.closeModal(); break;
         case 'toggle-register':
             app.state.isRegistering = !app.state.isRegistering;
             app.showPage('login');
             break;
         case 'clear-filters':
-            app.state.filters = { search: '', category: '', from: '', to: '' };
+            app.state.filters = { search: '', category: '', from: '', to: '', currency: '', minAmount: '', maxAmount: '', sort: 'newest' };
             app.state.expensePage.page = 1;
             app.showPage('expenses');
             break;
@@ -869,32 +914,38 @@ document.addEventListener('change', e => {
     app.showPage(app.currentPage || 'dashboard');
 });
 
-document.addEventListener('submit', e => {
+document.addEventListener('submit', async e => {
     const form = e.target.closest('[data-form]');
     if (!form) return;
     e.preventDefault();
-    switch (form.dataset.form) {
-        case 'login': app.submitLogin(form); break;
-        case 'register': app.submitRegister(form); break;
-        case 'manual-expense': app.submitManual(form); break;
-        case 'csv-import': app.submitCsv(form); break;
-        case 'budget': app.saveBudget(form); break;
-        case 'edit-expense': app.submitEditExpense(form); break;
-        case 'change-password': app.submitPasswordChange(form); break;
-        case 'expense-filters':
-            app.state.filters = {
-                search: form.search.value.trim(),
-                category: form.category.value,
-                from: form.from.value,
-                to: form.to.value
-            };
-            app.state.expensePage.page = 1;
-            app.showPage('expenses');
-            break;
-        case 'report-month':
-            app.state.reportMonth = form.month.value || app.state.reportMonth;
-            app.showPage('reports');
-            break;
+    if (form.dataset.busy) return;
+    form.dataset.busy = 'true';
+    const buttons = [...form.querySelectorAll('button[type="submit"]')];
+    buttons.forEach(button => button.disabled = true);
+    try {
+        switch (form.dataset.form) {
+            case 'login': await app.submitLogin(form); break;
+            case 'register': await app.submitRegister(form); break;
+            case 'manual-expense': await app.submitManual(form); break;
+            case 'csv-import': await app.submitCsv(form); break;
+            case 'budget': await app.saveBudget(form); break;
+            case 'edit-expense': await app.submitEditExpense(form); break;
+            case 'change-password': await app.submitPasswordChange(form); break;
+            case 'expense-filters':
+                app.state.filters = Object.fromEntries(['search','category','from','to','currency','minAmount','maxAmount','sort'].map(key => [key, form.elements.namedItem(key).value.trim()]));
+                app.state.expensePage.page = 1;
+                await app.showPage('expenses');
+                break;
+            case 'report-month':
+                app.state.reportMonth = form.month.value || app.state.reportMonth;
+                await app.showPage('reports');
+                break;
+        }
+    } catch (error) {
+        if (error.name !== 'AbortError' && error.message !== 'Unauthorized') app.toast(error.message, 'error');
+    } finally {
+        delete form.dataset.busy;
+        buttons.forEach(button => button.disabled = false);
     }
 });
 

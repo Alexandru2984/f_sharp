@@ -11,27 +11,35 @@
     <script src="/vendor/chart.umd.min.js"></script>
 </head>
 <body>
+    <a class="skip-link" href="#app-content">Skip to content</a>
     <nav class="navbar">
         <div class="container nav-container">
-            <div class="logo">Finance Anomaly Detector</div>
-            <div class="links">
+            <a class="logo" href="/"><span class="brand-symbol" aria-hidden="true">ƒ</span><span>Finance Anomaly Detector<small>Spend with clarity</small></span></a>
+            <div class="links" id="main-navigation" hidden>
                 <a href="#" data-page="dashboard">Dashboard</a>
                 <a href="#" data-page="expenses">Expenses</a>
+                <a href="#" data-page="insights">Insights</a>
+                <a href="#" data-page="subscriptions">Recurring</a>
+                <a href="#" data-page="budgets">Budgets</a>
                 <a href="#" data-page="import">Add Data</a>
                 <a href="#" data-page="reports">Reports</a>
                 <a href="#" data-page="account">Account</a>
                 <a href="/docs.html">Docs</a>
                 <a href="#" data-action="logout" class="logout-link">Logout</a>
             </div>
+            <div class="nav-tools"><button id="theme-toggle" class="icon-button" data-action="toggle-theme" aria-label="Toggle light theme" aria-pressed="false">◐</button><button id="menu-toggle" class="icon-button" data-action="toggle-menu" aria-label="Toggle navigation" aria-controls="main-navigation" aria-expanded="false" hidden>☰</button></div>
         </div>
     </nav>
-    <main class="container" id="app-content">
+    <main class="container" id="app-content" tabindex="-1">
         <!-- Content rendered by app.js -->
     </main>
     <div id="modal-backdrop" class="modal-backdrop hidden">
-        <div class="modal" id="modal"></div>
+        <div class="modal" id="modal" role="dialog" aria-modal="true" aria-label="Expense details"></div>
     </div>
-    <div id="toast-container"></div>
+    <div id="toast-container" role="status" aria-live="polite" aria-atomic="false"></div>
+    <footer class="container site-footer"><span>Finance Anomaly Detector · Spend with clarity.</span><a href="/docs">API documentation</a></footer>
     <script src="/app.js"></script>
+    <script src="/product.js"></script>
+    <script src="/ui.js"></script>
 </body>
 </html>

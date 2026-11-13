@@ -23,3 +23,9 @@ data/keys/
 .DS_Store
 *.sqlite
 *.sqlite3
+node_modules/
+.artifacts/
+*.db
+*.db-*
+*.db.*
+TestResults/

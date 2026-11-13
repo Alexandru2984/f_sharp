@@ -1,0 +1,101 @@
+'use strict';
+// Real browser checks against a throwaway application/database, never the public deployment.
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const net = require('node:net');
+const { spawn } = require('node:child_process');
+const assert = require('node:assert/strict');
+
+(async () => {
+    const root = path.resolve(__dirname, '..');
+    const assembly = path.resolve(process.argv[2] || 'src/FinanceAnomalyDetector/bin/Debug/net10.0/FinanceAnomalyDetector.dll');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(),'finance-browser-'));
+    const port = await new Promise(resolve => { const socket=net.createServer(); socket.listen(0,'127.0.0.1',() => { const p=socket.address().port; socket.close(() => resolve(p)); }); });
+    const base = `http://127.0.0.1:${port}`;
+    const service = spawn(process.env.DOTNET_BIN || 'dotnet',[assembly], { cwd:tmp, env:{ ...process.env, DB_PATH:path.join(tmp,'test.db'), KEYS_DIR:path.join(tmp,'keys'), PUBLIC_DIR:path.join(root,'public'), ALLOWED_ORIGINS:base, ASPNETCORE_URLS:base, ADMIN_USERNAME:'', ADMIN_PASSWORD:'' }, stdio:'ignore' });
+    let browser;
+    let checks=0;
+    const check=(value,message) => { assert.ok(value,message); checks++; };
+    try {
+        for(let attempt=0;attempt<100;attempt++) {
+            try { const response=await fetch(base+'/health'); if(response.ok) break; } catch {}
+            if(attempt===99) throw new Error('Isolated server did not start');
+            await new Promise(resolve=>setTimeout(resolve,100));
+        }
+        browser = await chromium.launch({headless:true});
+        for (const viewport of [{width:1440,height:1000},{width:390,height:844},{width:320,height:740}]) {
+            const context = await browser.newContext({viewport, reducedMotion:'reduce'});
+            const page = await context.newPage();
+            const errors=[];
+            page.on('pageerror',error=>errors.push(error.message));
+            const navigate=async name => {
+                if(await page.locator('#menu-toggle').isVisible() && !await page.locator('.navbar').evaluate(el=>el.classList.contains('menu-open'))) await page.locator('#menu-toggle').click();
+                await page.locator(`#main-navigation [data-page="${name}"]`).click();
+                await page.waitForFunction(name=>app.currentPage===name && document.getElementById('app-content').getAttribute('aria-busy')==='false',name);
+                check(await page.locator('#app-content h1').count()===1,`${name} has one main heading`);
+                check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`${name} fits ${viewport.width}px`);
+            };
+            await page.goto(base);
+            await page.locator('[data-form="login"]').waitFor();
+            await page.locator('[data-action="toggle-register"]').click();
+            await page.locator('[name="username"]').fill(`browser_${viewport.width}`);
+            await page.locator('[name="password"]').fill('browser-test-passphrase');
+            await page.locator('[data-form="register"] button[type="submit"]').click();
+            await page.locator('[data-action="load-demo"]').waitFor();
+            await page.locator('[data-action="load-demo"]').click();
+            await page.locator('#trendChart').waitFor();
+            await navigate('insights');
+            check(await page.locator('#dailyChart').count()===1,'daily chart rendered');
+            await page.locator('#spending-target').fill('2000');
+            check((await page.locator('#target-result').innerText()).length>10,'planner updates');
+            await navigate('subscriptions');
+            check(await page.locator('.subscription-card').count()>0,'recurring patterns rendered');
+            await navigate('budgets');
+            await page.locator('[data-form="budget"] [name="category"]').fill('Mobile budget');
+            await page.locator('[data-form="budget"] [name="limit"]').fill('250');
+            await page.locator('[data-form="budget"] button[type="submit"]').click();
+            await page.getByText('Mobile budget',{exact:true}).waitFor();
+            await navigate('expenses');
+            await page.locator('[name="search"]').fill('Netflix');
+            await page.locator('[data-form="expense-filters"] button[type="submit"]').click();
+            await page.waitForFunction(()=>document.getElementById('app-content').getAttribute('aria-busy')==='false');
+            check((await page.locator('tbody').innerText()).includes('Netflix'),'expense search applied');
+            await page.locator('[data-action="edit-expense"]').first().click();
+            check(await page.locator('#modal').getAttribute('aria-modal')==='true','modal semantics');
+            check(await page.locator('#app-content').evaluate(el=>el.inert),'background inert while editing');
+            await page.keyboard.press('Escape');
+            check(await page.locator('#modal-backdrop').evaluate(el=>el.classList.contains('hidden')),'Escape closes modal');
+            await navigate('reports');
+            await navigate('import');
+            await page.locator('[data-form="manual-expense"] [name="merchant"]').fill('<img src=x onerror=alert(1)>');
+            await page.locator('[data-form="manual-expense"] [name="amount"]').fill('14.50');
+            await page.locator('[data-form="manual-expense"] [name="category"]').fill('Groceries');
+            await page.locator('[data-form="manual-expense"] button[type="submit"]').click();
+            await page.getByText('Expense saved.',{exact:true}).waitFor();
+            await navigate('expenses');
+            await page.locator('[data-action="clear-filters"]').click();
+            await page.getByText('<img src=x onerror=alert(1)>',{exact:true}).waitFor();
+            check(await page.locator('#app-content img').count()===0,'merchant text is escaped');
+            await navigate('account');
+            check(await page.locator('[data-action="revoke-sessions"]').count()===1,'global sign-out available');
+            await page.locator('#theme-toggle').click();
+            check(await page.locator('html').getAttribute('data-theme')==='light','theme switches');
+            await page.waitForFunction(()=>document.getElementById('app-content').getAttribute('aria-busy')==='false');
+            await navigate('dashboard');
+            fs.mkdirSync(path.join(root,'.artifacts'),{recursive:true});
+            await page.screenshot({path:path.join(root,'.artifacts',`dashboard-${viewport.width}.png`),fullPage:true});
+            await page.screenshot({path:path.join(root,'.artifacts',`viewport-${viewport.width}.png`)});
+            check(errors.length===0,`no browser exceptions: ${errors.join('; ')}`);
+            await context.close();
+        }
+        console.log(`PASS: ${checks} browser assertions across desktop, 390px and 320px; disposable demo accounts only`);
+    } finally {
+        if(browser) await browser.close();
+        service.kill('SIGTERM');
+        await Promise.race([new Promise(resolve=>service.once('exit',resolve)),new Promise(resolve=>setTimeout(resolve,5000))]);
+        if(service.exitCode===null) service.kill('SIGKILL');
+        fs.rmSync(tmp,{recursive:true,force:true});
+    }
+})().catch(error=>{ console.error(error); process.exitCode=1; });
