@@ -1,15 +1,16 @@
 # ---- build ----
-FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
 COPY src/FinanceAnomalyDetector/FinanceAnomalyDetector.fsproj src/FinanceAnomalyDetector/
+COPY global.json ./
 RUN dotnet restore src/FinanceAnomalyDetector/FinanceAnomalyDetector.fsproj
 
 COPY src/ src/
 RUN dotnet publish src/FinanceAnomalyDetector/FinanceAnomalyDetector.fsproj -c Release -o /app/publish
 
 # ---- runtime ----
-FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 
 COPY --from=build /app/publish .
@@ -18,6 +19,9 @@ COPY public/ ./public/
 ENV ASPNETCORE_URLS=http://0.0.0.0:8080 \
     DB_PATH=/data/finance.db \
     PUBLIC_DIR=/app/public
+
+RUN mkdir -p /data && chown app:app /data
+USER app
 
 VOLUME /data
 EXPOSE 8080

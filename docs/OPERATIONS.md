@@ -47,3 +47,38 @@ Local tabletop: wrong-backup scenario → detect source mismatch → verified li
 restore to isolated temporary DB → compare counts → no production data overwritten.
 Owner/on-call and alert transport remain unconfigured. Monitor failed backups, stale snapshots,
 HTTP 5xx/429 bursts and health failures; logs by themselves do not provide notifications.
+
+## Immutable releases and rollback
+
+Production runs a self-contained .NET 10 executable under
+`/opt/finance-anomaly-detector/current`, a symlink to a root-owned release directory.
+The release contains its own `public/`; editing this checkout no longer changes the live UI.
+The state directory and encryption key ring remain separate and keep their dedicated owner.
+
+```sh
+DOTNET_BIN=/path/to/dotnet-10 scripts/deploy.sh
+```
+
+The deploy script publishes into `.artifacts/`, runs isolated HTTP checks on that exact
+binary, takes a verified live backup, installs a root-owned release, atomically switches
+the symlink and restarts only this application. Failed local health/asset probes restore
+the previous unit, environment and release link automatically. Check the external domain
+separately (Cloudflare bot rules may treat automated clients differently).
+
+For an operator-requested rollback, switch `current` to the previous retained release and
+restart `finance-anomaly-detector`. Keep the live DB: migrations in this delivery are
+backward compatible with the previous binary's column-based queries. Restore a database
+only after assessing the loss of transactions recorded since the snapshot.
+
+`ops/nginx-finance.conf` records the applied TLS vhost; `finance_nginx.conf` remains a
+portable example. Per-client rate limits use the verified remote address, and nginx
+replaces X-Forwarded-For. Changing a limit-zone key requires a NEW zone name for a graceful
+reload; `nginx -t` alone does not catch a shared-memory key mismatch in the running master.
+Verify effective headers after reload, not just the signal command's exit status.
+
+The shared Cloudflare Tunnel has a catch-all to local TLS with certificate verification
+inherited as disabled. A dedicated Finance ingress with `originServerName=f.micutu.com`
+and `noTLSVerify=false` is recommended. The shared tunnel was not restarted by this change.
+Loopback is explicitly trusted in nginx for cloudflared; an untrusted process on this VPS
+can therefore spoof proxy metadata. Separate OS users prevent reading Finance state, but
+loopback trust is still a host-level boundary, not cryptographic proof of the proxy.
