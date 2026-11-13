@@ -225,7 +225,13 @@ module Program =
                 (setContentType "text/csv; charset=utf-8" >=> setBodyFromString (sb.ToString())) next ctx
 
     let getRecurringHandler : HttpHandler =
-        fun next ctx -> json (Recurring.detect (Storage.getAllExpenses (getUserId ctx))) next ctx
+        fun next ctx ->
+            let currency = currencyParam ctx
+            let expenses = Storage.getAllExpenses (getUserId ctx) |> List.filter (fun e -> currency |> Option.forall ((=) e.Currency))
+            json (Recurring.detect expenses) next ctx
+
+    let getInsightsHandler : HttpHandler =
+        fun next ctx -> json (Insights.get (getUserId ctx) (currencyParam ctx)) next ctx
 
     let getMonthlyReportHandler : HttpHandler =
         fun next ctx ->
@@ -382,6 +388,7 @@ module Program =
                 route "/api/expenses/export" >=> exportCsvHandler
                 route "/api/anomalies" >=> getAnomaliesHandler
                 route "/api/recurring" >=> getRecurringHandler
+                route "/api/insights" >=> getInsightsHandler
                 route "/api/stats" >=> getStatsHandler
                 route "/api/categories" >=> getCategoriesHandler
                 route "/api/currencies" >=> getCurrenciesHandler
@@ -453,8 +460,8 @@ module Program =
 
         // DataProtection keys sign the auth cookie. Persist them to a private
         // directory (under the locked-down data dir) and scope them to this
-        // app, so other ASP.NET services run by the same OS user can neither
-        // read nor forge our session tickets.
+        // app. Production also uses a dedicated OS user: file modes alone do
+        // not isolate services sharing an OS identity.
         let keysDir =
             let dbDir = Path.GetDirectoryName(Path.GetFullPath dbPath)
             let d = envOr "KEYS_DIR" (Path.Combine(dbDir, "keys"))

@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main():
-    binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / 'src/FinanceAnomalyDetector/bin/Debug/net8.0/FinanceAnomalyDetector.dll'
+    binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / 'src/FinanceAnomalyDetector/bin/Debug/net10.0/FinanceAnomalyDetector.dll'
     with tempfile.TemporaryDirectory(prefix='finance-http-') as temp:
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
@@ -114,6 +114,9 @@ def main():
             renewed = h['Set-Cookie'].split(';')[0]
             request('/api/me',cookie=second_cookie,expected=401)
             request('/api/me',cookie=renewed)
+            insights,_ = request('/api/insights?currency=RON',cookie=renewed)
+            assert insights['currency']=='RON' and insights['spentToDate']>=0 and len(insights['daily'])>=1
+            request('/api/recurring?currency=RON',cookie=renewed)
             request('/api/account/revoke-sessions','POST',cookie=renewed)
             request('/api/me',cookie=renewed,expected=401)
             print(f'PASS: {checks} HTTP checks; authentication, cookies, revocation, CSRF, validation, tenant isolation and caching')
