@@ -41,5 +41,5 @@ Funcțiile de mai sus sunt opțiuni prioritizate pentru iterații ulterioare; nu
 
 1. Reinvestigare Git încheiată: nici istoricul local complet/reflogurile, nici mirrorul nou al referințelor publice nu conțin backupul menționat de mesajul `01a4ae8`. Diff-ul acelui commit nu șterge o bază. Afirmația inițială a fost corectată în audit; nu se blochează conturi și nu se face force-push fără un obiect expus identificat. CI verifică istoricul complet pentru DB și chei private. Referințele nepublicate/copiile terților rămân în afara verificării.
 2. Configurați copie criptată off-host și un destinatar pentru alerte/on-call; nu există o adresă/canal autorizat în configurația curentă.
-3. Adăugați o regulă Finance în tunel cu verificarea TLS activă; configurația catch-all este comună mai multor aplicații.
+3. Încheiat: reguli dedicate F# și C# cu verificare TLS, SNI și Host explicite; ACME și celelalte reguli păstrate. Rollout prin replică temporară, rollback pregătit, cinci rute publice verificate; tunelul principal are patru conexiuni active.
 4. Verificați legal scopul și retenția datelor; auditul tehnic nu confirmă incidente sau conformitate juridică.

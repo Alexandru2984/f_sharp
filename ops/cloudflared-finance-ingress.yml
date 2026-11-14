@@ -1,0 +1,16 @@
+# Insert after the existing ACME rule and before the shared catch-all.
+# This is a fragment, not a replacement for the multi-application tunnel config.
+- hostname: f.micutu.com
+  service: https://127.0.0.1:443
+  originRequest:
+    originServerName: f.micutu.com
+    httpHostHeader: f.micutu.com
+    noTLSVerify: false
+    connectTimeout: 10s
+- hostname: expenses.micutu.com
+  service: https://127.0.0.1:443
+  originRequest:
+    originServerName: expenses.micutu.com
+    httpHostHeader: expenses.micutu.com
+    noTLSVerify: false
+    connectTimeout: 10s

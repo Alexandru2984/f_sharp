@@ -85,9 +85,19 @@ replaces X-Forwarded-For. Changing a limit-zone key requires a NEW zone name for
 reload; `nginx -t` alone does not catch a shared-memory key mismatch in the running master.
 Verify effective headers after reload, not just the signal command's exit status.
 
-The shared Cloudflare Tunnel has a catch-all to local TLS with certificate verification
-inherited as disabled. A dedicated Finance ingress with `originServerName=f.micutu.com`
-and `noTLSVerify=false` is recommended. The shared tunnel was not restarted by this change.
+The shared Cloudflare Tunnel now has dedicated ingress rules for `f.micutu.com` and
+`expenses.micutu.com`, with the matching `originServerName`, fixed Host header and
+`noTLSVerify=false`. The ACME rule still takes precedence; unrelated apps retain their
+existing configuration. `ops/cloudflared-finance-ingress.yml` records only our fragment.
+`scripts/harden_tunnel.py` performs a one-time guarded rollout (root, python3-yaml):
+validates the candidate, verifies origin certificates, starts a temporary replica with
+four ready connections, restarts the main tunnel and checks five public routes before
+removing the replica. On activation failure it restores the original configuration.
+Private originals are under `/var/backups/finance-operations/`; never add them to Git.
+Rollout verified 2026-11-14: both Finance health endpoints 200; PCEP, PCEP runner and
+PriceMatch retained their prior public status; main tunnel four connections, no replica left.
+Future Finance certificate failures must be fixed at the certificate/SNI layer; do not
+disable verification to conceal a renewal failure.
 Loopback is explicitly trusted in nginx for cloudflared; an untrusted process on this VPS
 can therefore spoof proxy metadata. Separate OS users prevent reading Finance state, but
 loopback trust is still a host-level boundary, not cryptographic proof of the proxy.
