@@ -10,8 +10,9 @@ UMask=0077
 ExecStart=/usr/bin/bash /usr/local/libexec/finance-backup.sh /var/lib/finance-anomaly-detector/finance.db /var/backups/finance-anomaly-detector 14
 ProtectSystem=strict
 ProtectHome=tmpfs
-ReadOnlyPaths=/var/lib/finance-anomaly-detector
-ReadWritePaths=/var/backups/finance-anomaly-detector
+# Read-only main DB/key ring, writable parent for SQLite WAL/SHM sidecars.
+ReadOnlyPaths=/var/lib/finance-anomaly-detector/finance.db /var/lib/finance-anomaly-detector/keys
+ReadWritePaths=/var/lib/finance-anomaly-detector /var/backups/finance-anomaly-detector
 PrivateTmp=yes
 PrivateDevices=yes
 NoNewPrivileges=yes

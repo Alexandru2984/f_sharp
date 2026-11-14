@@ -19,7 +19,11 @@ sudo -u financeapp scripts/backup_db.sh
 
 Snapshots are checked with SQLite integrity/foreign-key checks, compressed and atomically
 published; fourteen snapshots retained in `/var/backups/finance-anomaly-detector` (0700/0600).
-A nonexistent source is an error. A backup only protects against local mistakes until an
+A nonexistent source is an error. SQLite may need to create WAL/SHM sidecars even with a
+read-only connection when a cleanly closed WAL database has no sidecars. The backup unit
+therefore permits writing the state directory while mounting the main DB and key ring
+read-only; this cold-WAL case was tested in a disposable systemd sandbox.
+A backup only protects against local mistakes until an
 **encrypted off-host copy** is configured. No external destination is configured by this repo.
 
 For a restore drill, decompress an archive into a NEW private temporary directory, run
