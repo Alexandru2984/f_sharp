@@ -110,8 +110,27 @@ A binary rollback must preserve the latest DB: schema migrations are additive un
 
 Local tabletop: wrong-backup scenario → detect source mismatch → verified live snapshot →
 restore to isolated temporary DB → compare counts → no production data overwritten.
-Owner/on-call and alert transport remain unconfigured. Monitor failed backups, stale snapshots,
-HTTP 5xx/429 bursts and health failures; logs by themselves do not provide notifications.
+`finance-operations-health.timer` now checks every five minutes: local/public health of both
+apps, local certificate validation/expiry (14-day warning), backup job failures, disabled
+backup timers and local/offsite snapshot freshness (36-hour maximum). Offsite health also
+requires successful download and restore verification. The monitor records current status
+in `/var/lib/finance-operations/status.json` and incident/resolution transitions in bounded
+`incidents.jsonl` files, private to root. A failed probe exits nonzero, making its systemd
+unit visibly failed; identical failures do not append repeated incident records.
+
+```sh
+sudo systemctl status finance-operations-health.timer finance-operations-health.service
+sudo cat /var/lib/finance-operations/status.json
+sudo systemctl start finance-operations-health.service
+```
+
+Detection target: five minutes plus probe time while the VPS/timer is operational. A failed
+VPS cannot monitor itself; an independent external monitor is still needed for that case.
+Owner/on-call and external alert transport remain unconfigured. No messages are sent without
+a designated recipient/channel. The status explicitly reports `external_alerting_enabled=false`;
+persistent local detection is not presented as delivered email/Telegram notification.
+Real disposable HTTP 200/302/401/503 checks and incident/recovery state transitions are tested.
+HTTP 5xx/429 burst analysis is not implemented by these liveness probes.
 
 ## Immutable releases and rollback
 

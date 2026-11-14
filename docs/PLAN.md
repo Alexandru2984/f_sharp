@@ -43,3 +43,11 @@ Funcțiile de mai sus sunt opțiuni prioritizate pentru iterații ulterioare; nu
 2. Backup extern criptat încheiat: remote-ul Drive criptat existent al VPS-ului, prefix separat Finance, proces dedicat, DB + chei, upload urmat de download și verificare restaurare; timer zilnic. Păstrarea independentă a configurației de decriptare rămâne responsabilitatea operatorului. Destinatarul extern pentru alerte/on-call rămâne de stabilit.
 3. Încheiat: reguli dedicate F# și C# cu verificare TLS, SNI și Host explicite; ACME și celelalte reguli păstrate. Rollout prin replică temporară, rollback pregătit, cinci rute publice verificate; tunelul principal are patru conexiuni active.
 4. Verificați legal scopul și retenția datelor; auditul tehnic nu confirmă incidente sau conformitate juridică.
+
+## Continuare operațională verificată
+
+- Istoric Git verificat independent și control preventiv CI; afirmația anterioară de expunere DB corectată după inspectarea obiectelor.
+- TLS origine verificat pentru ambele aplicații, rollout prin replică și păstrarea celorlalte aplicații.
+- Backup complet DB + chei trimis pe Drive criptat, descărcat și verificat; timer zilnic activ.
+- Monitor local la cinci minute, TLS/freshness/job failures și incidente/rezolvări persistente; prima rulare sănătoasă. Destinatarul extern nu este configurat.
+- 13 regresii Python: istoric șters, arhive malițioase, checksum/SQLite/chei, freshness și incidente, HTTP real. Nu se folosesc date de producție în teste.

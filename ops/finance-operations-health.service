@@ -1,0 +1,34 @@
+[Unit]
+Description=Check Finance availability, TLS, backup freshness and recovery verification
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+StateDirectory=finance-operations
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 /usr/local/libexec/finance-ops/operations_health.py
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=/etc/finance-anomaly-detector /var/lib/finance-anomaly-detector
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+TasksMax=24
+MemoryMax=128M
+TimeoutStartSec=60

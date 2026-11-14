@@ -49,12 +49,13 @@ def main():
     runners = Path('/usr/local/libexec/finance-ops')
     runners.mkdir(mode=0o755, exist_ok=True)
     os.chmod(runners, 0o755)
-    for name in ('recovery_archive.py', 'offsite_backup.py'):
+    for name in ('recovery_archive.py', 'offsite_backup.py', 'operations_health.py'):
         install('scripts/' + name, '/usr/local/libexec/finance-ops/' + name)
-    for name in ('finance-recovery-snapshot.service', 'finance-offsite.service', 'finance-offsite.timer'):
+    for name in ('finance-recovery-snapshot.service', 'finance-offsite.service', 'finance-offsite.timer',
+                 'finance-operations-health.service', 'finance-operations-health.timer'):
         install('ops/' + name, '/etc/systemd/system/' + name)
     subprocess.run(['systemctl', 'daemon-reload'], check=True)
-    print('Installed recovery services. Start finance-offsite.service and verify it before enabling its timer.')
+    print('Installed recovery and monitoring services. Verify their first runs before enabling their timers.')
 
 
 if __name__ == '__main__':

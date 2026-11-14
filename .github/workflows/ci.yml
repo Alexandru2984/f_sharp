@@ -31,7 +31,9 @@ jobs:
           python3 scripts/test_git_data_audit.py
           python3 scripts/audit_git_data.py
       - name: Recovery integrity and archive boundary regressions
-        run: python3 scripts/test_recovery_archive.py
+        run: |
+          python3 scripts/test_recovery_archive.py
+          python3 scripts/test_operations_health.py
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
