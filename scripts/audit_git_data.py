@@ -24,7 +24,8 @@ def inspect_blob(path, prefix):
             pass
     if re.search(rb'(?m)^-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----\r?$', prefix):
         reasons.append('private key material')
-    if b'<masterKey' in prefix and b'<descriptor' in prefix and re.search(rb'<key\s+id=', prefix):
+    key_document = re.match(rb'\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--.*?-->\s*)*<key\s+id=', prefix.removeprefix(b'\xef\xbb\xbf'), re.DOTALL)
+    if key_document and b'<masterKey' in prefix and b'<descriptor' in prefix:
         reasons.append('DataProtection key material')
     return reasons
 

@@ -35,6 +35,7 @@ class HistoryAuditTests(unittest.TestCase):
     def test_code_and_docs_are_not_key_material(self):
         self.assertEqual([], inspect_blob('docs/OPERATIONS.md', b'Look for SQLite format 3 or PRIVATE KEY in historical backups.'))
         self.assertEqual([], inspect_blob('src/test.py', b"pattern = b'-----BEGIN PRIVATE KEY-----'"))
+        self.assertEqual([], inspect_blob('src/test.py', b"fixture = b'<key id=\"test\"><descriptor><masterKey>synthetic'"))
 
 
 if __name__ == '__main__':
