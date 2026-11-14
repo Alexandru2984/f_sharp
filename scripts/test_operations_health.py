@@ -30,6 +30,10 @@ class OperationsTests(unittest.TestCase):
         self.assertIn('OFFSITE_UNVERIFIED', offsite_issues(self.status, self.now))
         self.assertIn('OFFSITE_STALE', offsite_issues({}, self.now))
 
+    def test_invalid_json_shapes_are_incidents(self):
+        for status in (None, [], 'ok', 1):
+            self.assertEqual(offsite_issues(status, self.now), ['OFFSITE_STATUS_INVALID'])
+
     def test_incident_and_resolution_are_persistent_and_deduplicated(self):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)

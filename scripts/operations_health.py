@@ -19,6 +19,8 @@ def timestamp(value):
 
 
 def offsite_issues(status, now):
+    if not isinstance(status, dict):
+        return ['OFFSITE_STATUS_INVALID']
     problems = []
     if status.get('status') != 'ok':
         problems.append('OFFSITE_FAILED')
@@ -96,6 +98,8 @@ def publish(directory, now, problems):
     old = {}
     try:
         old = json.loads((directory / 'status.json').read_text())
+        if not isinstance(old, dict):
+            old = {}
     except (OSError, ValueError):
         pass
     changed = old.get('issues') != problems

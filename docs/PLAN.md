@@ -50,4 +50,5 @@ Funcțiile de mai sus sunt opțiuni prioritizate pentru iterații ulterioare; nu
 - TLS origine verificat pentru ambele aplicații, rollout prin replică și păstrarea celorlalte aplicații.
 - Backup complet DB + chei trimis pe Drive criptat, descărcat și verificat; timer zilnic activ.
 - Monitor local la cinci minute, TLS/freshness/job failures și incidente/rezolvări persistente; prima rulare sănătoasă. Destinatarul extern nu este configurat.
-- 13 regresii Python: istoric șters, arhive malițioase, checksum/SQLite/chei, freshness și incidente, HTTP real. Nu se folosesc date de producție în teste.
+- 14 regresii Python: istoric șters, arhive malițioase, checksum/SQLite/chei, freshness și incidente, status invalid, HTTP real. Nu se folosesc date de producție în teste.
+- Remediere suplimentară C#: headerul CF brut nu mai selectează bucketul de rate limiting; nginx normalizează IP-ul și elimină antetele brute, iar API acceptă un singur hop doar de la gateway-ul explicit. 45 teste C# și proba reală C# → F# trecute pe noua imagine înainte de publicare.
