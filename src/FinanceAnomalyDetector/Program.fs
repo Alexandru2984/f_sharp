@@ -255,13 +255,10 @@ module Program =
     let loadDemoDataHandler : HttpHandler =
         fun next ctx ->
             let userId = getUserId ctx
-            if not (List.isEmpty (Storage.getAllExpenses userId)) then
-                (setStatusCode 409 >=> json {| error = "Demo data can only be loaded into an empty account" |}) next ctx
-            else
-                let expenses = DemoData.generate userId DateTime.UtcNow
-                let inserted = Storage.insertExpenses userId expenses
-                for category, limit in DemoData.budgets do
-                    Storage.setBudget userId category "USD" limit
+            let expenses = DemoData.generate userId DateTime.UtcNow
+            match Storage.seedDemo userId expenses DemoData.budgets with
+            | None -> (setStatusCode 409 >=> json {| error = "Demo data can only be loaded into an empty account" |}) next ctx
+            | Some inserted ->
                 let anomalies = AnomalyEngine.runAll userId
                 json {| expenses = inserted; budgets = List.length DemoData.budgets; anomalies = anomalies |} next ctx
 
@@ -566,6 +563,7 @@ module Program =
         // Headers precede auth/rate limiting/CSRF so error responses are protected too.
         app.Use(fun (ctx: HttpContext) (next: RequestDelegate) -> (task {
             let headers = ctx.Response.Headers
+            headers.ContentSecurityPolicy <- "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
             headers["X-Content-Type-Options"] <- "nosniff"
             headers["Referrer-Policy"] <- "strict-origin-when-cross-origin"
             headers["X-Frame-Options"] <- "DENY"
@@ -628,6 +626,8 @@ module Program =
         contentTypes.Mappings[".yaml"] <- "application/yaml"
         contentTypes.Mappings[".yml"] <- "application/yaml"
         staticFileOptions.ContentTypeProvider <- contentTypes
+        staticFileOptions.OnPrepareResponse <- fun context ->
+            context.Context.Response.Headers.CacheControl <- "no-cache"
         app.UseStaticFiles(staticFileOptions) |> ignore
 
         app.UseGiraffe(webApp)

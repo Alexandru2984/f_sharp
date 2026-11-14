@@ -513,6 +513,7 @@ const app = {
             </div>
 
             <div class="flex-between"><h2>Open anomalies</h2><label class="currency-control">Severity<select data-select="severity" aria-label="Filter anomalies by severity"><option value="">All severities</option>${['critical','high','medium','low'].map(severity => `<option value="${severity}" ${this.state.anomalySeverity===severity?'selected':''}>${severity}</option>`).join('')}</select></label></div>
+            <p class="fine-print">Showing the latest ${allAnomalies.length} of ${stats.anomalyCount} open alerts. The severity filter applies to this list.</p>
             <div class="table-container">
                 <table>
                     <thead><tr><th>Detected</th><th>Rule</th><th>Score</th><th>Severity</th><th>Reason</th><th>Recommendation</th><th></th></tr></thead>

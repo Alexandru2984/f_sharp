@@ -212,3 +212,22 @@ let ``legacy budgets migrate to dominant currency without losing limits`` () =
         Storage.connectionString <- original
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools()
         File.Delete(legacyPath)
+
+[<Fact>]
+let ``demo seeding is atomic and refuses a second import`` () =
+    let userId = freshUser ()
+    let expenses = DemoData.generate userId DateTime.UtcNow
+    Assert.Equal(Some expenses.Length,Storage.seedDemo userId expenses DemoData.budgets)
+    Assert.Equal(None,Storage.seedDemo userId expenses DemoData.budgets)
+    Assert.Equal(expenses.Length,(Storage.getAllExpenses userId).Length)
+    Assert.Equal(DemoData.budgets.Length,(Storage.getBudgets userId).Length)
+
+[<Fact>]
+let ``reports count all alerts beyond the API display cap`` () =
+    let userId = freshUser ()
+    let expenses = [1..120] |> List.map(fun day -> mkDto 10m "Other" (sprintf "Night%d" day) (DateTime(2026,6,1,2,0,0)))
+    Storage.insertExpenses userId expenses |> ignore
+    AnomalyEngine.runAll userId |> ignore
+    Assert.Equal(100,(Storage.getAnomalies userId).Length)
+    Assert.Equal(120,(Stats.getDashboardStats userId None).AnomalyCount)
+    Assert.Equal(120,(Stats.getMonthlyReport userId "2026-06" None).AnomalyCount)

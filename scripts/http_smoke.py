@@ -37,7 +37,7 @@ def main():
             if data is not None:
                 h['Content-Type'] = 'application/json'
             h.update(headers or {})
-            body = json.dumps(data).encode() if data is not None else None
+            body = data if isinstance(data, bytes) else json.dumps(data).encode() if data is not None else None
             req = urllib.request.Request(origin + path, data=body, method=method, headers=h)
             try:
                 response = urllib.request.urlopen(req, timeout=15)
@@ -80,6 +80,8 @@ def main():
             request('/api/expenses','POST',{},cookie, {'Sec-Fetch-Site':'same-site'}, expected=403)
             # JSON null, malformed bodies and missing fields must be client errors.
             request('/api/expenses','POST',{},cookie, expected=400)
+            request('/api/expenses','POST',b'null',cookie, expected=400)
+            request('/api/expenses','POST',b'[]',cookie, expected=400)
             request('/api/expenses','POST',cookie=cookie,headers={'Content-Type':'application/json'},expected=400)
             expense = {'amount':12.5,'currency':'ron','category':'Food','merchant':'Shop','description':'','date':'2026-11-01T12:00:00'}
             created, _ = request('/api/expenses','POST',expense,cookie)

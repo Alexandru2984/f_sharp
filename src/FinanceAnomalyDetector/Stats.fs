@@ -47,11 +47,12 @@ module Stats =
         let avgMonthly = if months = 0 then 0m else total / decimal months
 
         let highestRiskCat =
-            let anomalyExpenses = anomalies |> List.choose (fun a -> expenses |> List.tryFind (fun e -> e.Id = a.ExpenseId))
+            let expenseCategories = expenses |> List.map (fun e -> e.Id,e.Category) |> Map.ofList
+            let anomalyExpenses = anomalies |> List.choose (fun a -> Map.tryFind a.ExpenseId expenseCategories)
             if anomalyExpenses.IsEmpty then "None"
             else
                 anomalyExpenses
-                |> List.countBy (fun e -> e.Category)
+                |> List.countBy id
                 |> List.sortByDescending snd
                 |> List.head
                 |> fst
@@ -176,7 +177,7 @@ module Stats =
 
     let getDashboardStats userId currencyOpt =
         let expenses = Storage.getAllExpenses userId
-        computeDashboardStats DateTime.UtcNow (resolveCurrency currencyOpt expenses) expenses (Storage.getAnomalies userId)
+        computeDashboardStats DateTime.UtcNow (resolveCurrency currencyOpt expenses) expenses (Storage.getAllOpenAnomalies userId)
 
     let getCategoryBreakdown userId currencyOpt =
         let expenses = Storage.getAllExpenses userId
@@ -193,4 +194,4 @@ module Stats =
 
     let getMonthlyReport userId (month: string) currencyOpt =
         let expenses = Storage.getAllExpenses userId
-        computeMonthlyReport month (resolveCurrency currencyOpt expenses) expenses (Storage.getAnomalies userId)
+        computeMonthlyReport month (resolveCurrency currencyOpt expenses) expenses (Storage.getAllOpenAnomalies userId)

@@ -146,6 +146,22 @@ module Storage =
         tx.Commit()
         expenses.Length
 
+    /// The empty-account check and seed share one write transaction.
+    let seedDemo userId (expenses: ExpenseDto list) (budgets: (string * decimal) list) =
+        use conn = new SqliteConnection(connectionString)
+        conn.Open()
+        use tx = conn.BeginTransaction()
+        let exists = conn.QuerySingle<int>("SELECT EXISTS(SELECT 1 FROM Expenses WHERE UserId=@UserId)", {| UserId = userId |}, tx) <> 0
+        if exists then None
+        else
+            let now = DateTime.UtcNow
+            for e in expenses do
+                conn.Execute(insertExpenseSql, {| UserId=userId; Amount=e.Amount; Currency=e.Currency; Category=e.Category; Merchant=e.Merchant; Description=e.Description; Date=e.Date; CreatedAt=now |}, tx) |> ignore
+            for category, limit in budgets do
+                conn.Execute("INSERT OR IGNORE INTO Budgets(UserId,Category,Currency,LimitAmount) VALUES(@UserId,@Category,'USD',@Limit)", {| UserId=userId; Category=category; Limit=limit |}, tx) |> ignore
+            tx.Commit()
+            Some expenses.Length
+
     let getAllExpenses userId =
         use conn = new SqliteConnection(connectionString)
         conn.Query<Expense>("SELECT * FROM Expenses WHERE UserId = @UserId", {| UserId = userId |}) |> List.ofSeq
@@ -275,6 +291,10 @@ module Storage =
     let getAnomalies userId =
         use conn = new SqliteConnection(connectionString)
         conn.Query<Anomaly>("SELECT * FROM Anomalies WHERE UserId = @UserId AND IsResolved = 0 ORDER BY DetectedAt DESC LIMIT 100", {| UserId = userId |}) |> List.ofSeq
+
+    let getAllOpenAnomalies userId =
+        use conn = new SqliteConnection(connectionString)
+        conn.Query<Anomaly>("SELECT * FROM Anomalies WHERE UserId=@UserId AND IsResolved=0", {| UserId=userId |}) |> List.ofSeq
 
     let setBudget userId (category: string) (currency: string) (limit: decimal) =
         use conn = new SqliteConnection(connectionString)
