@@ -240,12 +240,14 @@ let ``CSharp snapshots are tenant isolated encrypted and never create expenses``
     let source : PlannedSubscription = { SourceId=Guid.NewGuid().ToString("D"); Name="Cloud plan"; Cost=120m; Currency="EUR"; BillingPeriod="Yearly"; NextBillingDate=now.Date.AddDays(1.0); Category="Services"; IsActive=true; UpdatedAt=now }
     let snapshot : CSharpSnapshot = { SchemaVersion=1; GeneratedAt=now; TokenExpiresAt=now.AddDays(30.0); Subscriptions=[source] }
     let provider = Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider()
-    let protector = (provider :> Microsoft.AspNetCore.DataProtection.IDataProtectionProvider).CreateProtector("Finance.CSharpConnector.v1")
+    let protector = (provider :> Microsoft.AspNetCore.DataProtection.IDataProtectionProvider).CreateProtector("Finance.CSharpConnector.v1").CreateProtector("user:" + string alice)
     let raw = "fin_"+String.replicate 43 "a"
     let cipher = Microsoft.AspNetCore.DataProtection.DataProtectionCommonExtensions.Protect(protector,raw)
     Storage.saveCSharpSnapshot alice cipher snapshot now
     Assert.NotEqual<string>(raw,(Storage.getCSharpConnection alice).Value.TokenCiphertext)
     Assert.Equal(raw,Microsoft.AspNetCore.DataProtection.DataProtectionCommonExtensions.Unprotect(protector,(Storage.getCSharpConnection alice).Value.TokenCiphertext))
+    let wrongOwnerProtector = (provider :> Microsoft.AspNetCore.DataProtection.IDataProtectionProvider).CreateProtector("Finance.CSharpConnector.v1").CreateProtector("user:" + string bob)
+    Assert.Throws<System.Security.Cryptography.CryptographicException>(fun () -> Microsoft.AspNetCore.DataProtection.DataProtectionCommonExtensions.Unprotect(wrongOwnerProtector,cipher) |> ignore) |> ignore
     Assert.Single(Storage.getPlannedSubscriptions alice) |> ignore
     Assert.Empty(Storage.getPlannedSubscriptions bob)
     Assert.Empty(Storage.getAllExpenses alice)

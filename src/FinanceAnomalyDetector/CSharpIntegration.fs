@@ -85,13 +85,21 @@ module CSharpIntegration =
         let first = now.Date
         let monthEnd = DateTime(now.Year,now.Month,DateTime.DaysInMonth(now.Year,now.Month))
         let horizon = max monthEnd (first.AddDays 30.0)
-        let usedExpenses = System.Collections.Generic.HashSet<int>()
+        let expenseIndex = System.Collections.Generic.Dictionary<DateTime * string * string * decimal, System.Collections.Generic.Queue<int>>()
+        let key date currency (merchant: string) cost = date, currency, merchant.ToUpperInvariant(), cost
+        for e in expenses |> List.distinctBy(fun e -> e.Id) |> List.sortBy(fun e -> e.Id) do
+            if e.Date.Date <= now.Date then
+                let k = key e.Date.Date e.Currency e.Merchant e.Amount
+                match expenseIndex.TryGetValue k with
+                | true, queue -> queue.Enqueue e.Id
+                | _ ->
+                    let queue = System.Collections.Generic.Queue<int>()
+                    queue.Enqueue e.Id
+                    expenseIndex.Add(k,queue)
         let matchExpense (s: PlannedSubscription) date =
-            expenses |> List.tryFind (fun e ->
-                not (usedExpenses.Contains e.Id) && e.Date.Date=date && e.Date.Date<=now.Date
-                && e.Currency=s.Currency && e.Amount=s.Cost
-                && String.Equals(e.Merchant,s.Name,StringComparison.OrdinalIgnoreCase))
-            |> Option.map (fun e -> usedExpenses.Add(e.Id) |> ignore; e.Id)
+            match expenseIndex.TryGetValue(key date s.Currency s.Name s.Cost) with
+            | true, queue when queue.Count>0 -> Some (queue.Dequeue())
+            | _ -> None
         let upcoming =
             active |> List.sortBy (fun s -> s.SourceId) |> List.collect (fun s ->
                 datesBetween s.BillingPeriod s.NextBillingDate first horizon |> List.map (fun date ->
@@ -102,11 +110,8 @@ module CSharpIntegration =
             |> List.map (fun p -> { SourceId=p.SourceId; Kind="due-soon"; Severity="low"; Message=sprintf "%s: %.2M %s scheduled on %s." p.Name p.Cost p.Currency (p.DueDate.ToString("yyyy-MM-dd")) })
         let overdue =
             active
-            |> List.filter (fun s ->
-                s.NextBillingDate.Date < first
-                && not (expenses |> List.exists (fun e ->
-                    e.Currency=s.Currency && e.Amount=s.Cost && e.Date.Date=s.NextBillingDate.Date
-                    && String.Equals(e.Merchant,s.Name,StringComparison.OrdinalIgnoreCase))))
+            |> List.sortBy(fun s -> s.SourceId)
+            |> List.filter (fun s -> s.NextBillingDate.Date < first && (matchExpense s s.NextBillingDate.Date).IsNone)
             |> List.map (fun s ->
                 { SourceId=s.SourceId; Kind="source-overdue"; Severity="medium"
                   Message=sprintf "%s still has %s as its next billing date in C#. Check the payment and update the source schedule." s.Name (s.NextBillingDate.ToString("yyyy-MM-dd")) })
@@ -185,7 +190,7 @@ module CSharpIntegration =
     }
 
     let private gates = ConcurrentDictionary<int,SemaphoreSlim>()
-    let private protector (provider: IDataProtectionProvider) = provider.CreateProtector("Finance.CSharpConnector.v1")
+    let private protector (provider: IDataProtectionProvider) userId = provider.CreateProtector("Finance.CSharpConnector.v1").CreateProtector("user:" + string userId)
     let synchronize (provider: IDataProtectionProvider) ct userId (newToken: string option) = task {
         let failure status code message = Error { Status=status; Code=code; Message=message }
         if not (enabled()) then return failure 503 "disabled" "The C# connector has not been enabled."
@@ -203,11 +208,11 @@ module CSharpIntegration =
                     elif newToken |> Option.exists(validToken >> not) then return failure 400 "invalid-token" "Expected a personal Finance token beginning with fin_."
                     else
                         try
-                            let token = newToken |> Option.defaultWith(fun () -> protector provider |> fun p -> p.Unprotect(previous.Value.TokenCiphertext))
+                            let token = newToken |> Option.defaultWith(fun () -> protector provider userId |> fun p -> p.Unprotect(previous.Value.TokenCiphertext))
                             let! result = fetchSnapshot client.Value ct token
                             match result with
                             | Ok snapshot ->
-                                Storage.saveCSharpSnapshot userId ((protector provider).Protect(token)) snapshot now
+                                Storage.saveCSharpSnapshot userId ((protector provider userId).Protect(token)) snapshot now
                                 return Ok ()
                             | Error error ->
                                 if newToken.IsNone then Storage.markCSharpSyncFailure userId error.Code now

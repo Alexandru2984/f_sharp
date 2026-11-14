@@ -14,7 +14,7 @@ token personal creat în contul C# și introdus în sesiunea sa F#.
 - Tokenurile de integrare folosesc infrastructura existentă de revocare (`RefreshTokens`),
   cu namespace distinct în hash (`finance:`). Endpointul normal de refresh nu poate
   accepta astfel de tokenuri. Logout global și resetarea parolei le revocă și pe acestea.
-- F# stochează tokenul protejat cu ASP.NET DataProtection, exclusiv pe userul autentificat.
+- F# stochează tokenul protejat cu ASP.NET DataProtection, cu scop criptografic legat de UserId, exclusiv pe userul autentificat.
   API-ul nu îl returnează; nu apare în URL, loguri, localStorage sau pagini HTML.
 - Destinație fixă `https://expenses.micutu.com/api/integrations/finance/subscriptions`;
   conexiune pe loopback către nginx, TLS verificat pentru domeniul C#, fără redirecturi,
