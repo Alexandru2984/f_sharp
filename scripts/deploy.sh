@@ -13,6 +13,10 @@ cp -a public "$STAGE_DIR/public"
 printf '%s\n' "$(git rev-parse HEAD)" > "$STAGE_DIR/revision.txt"
 # Only the matching, freshly built binary is validated.
 DOTNET_BIN="$FINANCE_DOTNET" python3 scripts/http_smoke.py "$STAGE_DIR/FinanceAnomalyDetector.dll"
+sudo -n install -D -o root -g root -m 755 scripts/backup_db.sh /usr/local/libexec/finance-backup.sh
+sudo -n install -m 644 ops/finance-backup.service ops/finance-backup.timer /etc/systemd/system/
+sudo -n systemctl daemon-reload
+sudo -n systemctl enable --now finance-backup.timer
 sudo -n systemctl start finance-backup.service
 sudo -n install -d -m 755 /opt/finance-anomaly-detector/releases
 sudo -n cp -a "$STAGE_DIR" "$RELEASE_DIR"

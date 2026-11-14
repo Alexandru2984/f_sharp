@@ -7,7 +7,9 @@ in encrypted storage; losing them signs out users, disclosing them permits forge
 
 ## Backup and restore
 
-`finance-backup.timer` runs the tracked service daily. Inspect:
+`finance-backup.timer` runs the tracked service daily. The executable copy is installed
+root-owned in `/usr/local/libexec/finance-backup.sh`; the service never executes a script
+from the writable checkout. Deploys refresh that copy explicitly. Inspect:
 
 ```sh
 sudo systemctl status finance-backup.timer finance-backup.service
