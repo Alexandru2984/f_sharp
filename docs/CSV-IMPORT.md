@@ -61,10 +61,12 @@ connection and does not verify the authenticity of a statement. Batch receipts r
 with the account; staging rows are deleted after commit/expiry. Any future expense-writing
 path must clear `ImportUnedited` when changing an existing expense.
 
-Verification: 135 F#/SQLite tests; 48 baseline HTTP checks and 27 additional real multipart
+Verification: 136 F#/SQLite tests; 48 baseline HTTP checks and 27 additional real multipart
 HTTP checks on disposable state. Includes concurrent commit, replay, deduplication against
 newly inserted expenses, expiry cleanup, foreign-account/CSRF rejection and undo after edits.
 The browser workflow adds file mapping, duplicate selection, refresh/resume, expiry,
 escaped source text and accessible confirmation at 1440, 390 and 320 px.
 The database also marks edits through a trigger, so an older rollback binary cannot
 leave a changed imported expense eligible for deletion by a later undo.
+Legacy null descriptions are treated as empty and currency code casing is normalized
+for candidate matching, without changing the original recorded expense.

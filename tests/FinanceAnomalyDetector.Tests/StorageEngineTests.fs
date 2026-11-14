@@ -69,6 +69,17 @@ let ``duplicate check is repeated atomically at commit time`` () =
     Assert.Equal(1,receipt.skippedDuplicates)
 
 [<Fact>]
+let ``legacy null descriptions match empty imported descriptions`` () =
+    let user = freshUser()
+    let dto = mkDto 10m "Food" "Shop" (DateTime(2026,11,3))
+    Storage.insertExpense user {dto with Description=null;Currency="usd"} |> ignore
+    let preview = previewImport user [dto;{dto with Amount=20m}]
+    Assert.Equal(1,preview.duplicateRows)
+    let receipt = ImportWorkflow.commit user preview.batch.id true |> ok
+    Assert.Equal(1,receipt.importedRows)
+    Assert.Equal(1,receipt.skippedDuplicates)
+
+[<Fact>]
 let ``explicit duplicate inclusion keeps legitimate repeated payments`` () =
     let user = freshUser()
     let dto = mkDto 10m "Food" "Shop" (DateTime(2026,11,3))

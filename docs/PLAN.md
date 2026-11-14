@@ -42,7 +42,7 @@ Istoric al ultimelor 20 de loturi, reluarea previzualizării după refresh, expi
 editate; triggerul SQLite protejează și modificările făcute cu un binar anterior după
 rollback. Interfață verificată la 1440/390/320 px, tastatură și WCAG automat.
 
-Verificări: 135 teste F#/SQLite, 48 HTTP existente + 27 HTTP pentru import, 141 browser
+Verificări: 136 teste F#/SQLite, 48 HTTP existente + 27 HTTP pentru import, 141 browser
 existente + 81 pentru import. Testele folosesc numai conturi, fișiere și baze temporare.
 Contractul, limitele, retenția previzualizărilor și modelul de amenințări sunt descrise
 în [CSV-IMPORT.md](CSV-IMPORT.md). CI include probele noi; execuția GitHub necesită push-ul operatorului.

@@ -16,8 +16,9 @@ module ImportWorkflow =
     type private StoredRow = { RowNumber : int; ExpenseJson : string; RowStatus : string; ErrorsJson : string }
 
     let private fingerprint (dto: ExpenseDto) =
+        let text (value: string) = if isNull value then "" else value.Trim()
         let parts = [|dto.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture); dto.Amount.ToString("G29",CultureInfo.InvariantCulture)
-                      dto.Currency; dto.Merchant.Trim().ToUpperInvariant(); dto.Description.Trim()|]
+                      (text dto.Currency).ToUpperInvariant(); (text dto.Merchant).ToUpperInvariant(); text dto.Description|]
         JsonSerializer.Serialize(parts) |> Encoding.UTF8.GetBytes |> SHA256.HashData |> Convert.ToHexString
 
     let private existingKeys (conn: SqliteConnection) (tx: SqliteTransaction) userId =
