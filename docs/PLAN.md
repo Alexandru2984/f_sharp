@@ -47,6 +47,13 @@ existente + 81 pentru import. Testele folosesc numai conturi, fișiere și baze 
 Contractul, limitele, retenția previzualizărilor și modelul de amenințări sunt descrise
 în [CSV-IMPORT.md](CSV-IMPORT.md). CI include probele noi; execuția GitHub necesită push-ul operatorului.
 
+Lansat pe VPS: `20261114T180953Z-e2b035e`. Artefactul self-contained instalat a trecut
+din nou cele 75 probe HTTP pe baze temporare. Assets publice JS/CSS/OpenAPI comparate
+cu sursa, `/api/imports` anonim 401/no-store, health public F#/C# 200. Schema și
+triggerul verificate în baza activă fără conturi/loturi sintetice în producție.
+Backupul extern post-migrare este verificat prin download/restaurare; monitorul operațional
+este sănătos. Commiturile rămân locale, fără push sau execuție CI pe GitHub.
+
 ## Livrare verificată
 
 - 98 teste unitare/SQLite și 45 verificări HTTP pe stare temporară.

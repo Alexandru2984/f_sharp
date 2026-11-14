@@ -157,6 +157,14 @@ An old binary without currency-aware budgets is not a supported full rollback ta
 this migration. Such a rollback needs a reviewed compatibility migration or a database
 restore after assessing transactions recorded since the snapshot. Never restore data automatically.
 
+The reviewed CSV release adds only ImportBatches/ImportRows, two Expenses columns and
+the MarkImportedExpenseEdited trigger. Rolling back to the preceding .NET 10/C# bridge
+release can keep this additive schema. Do not remove the trigger: it clears the undo
+eligibility marker for expense edits made by either binary. Pending previews still expire
+by their stored timestamps; cleanup resumes when the newer worker is running. Rollback
+does not undo committed CSV expenses. Batch undo is a separate, authenticated user action
+that preserves edited rows, not an automatic deployment rollback.
+
 `ops/nginx-finance.conf` records the applied TLS vhost; `finance_nginx.conf` remains a
 portable example. Per-client rate limits use the verified remote address, and nginx
 replaces X-Forwarded-For. Changing a limit-zone key requires a NEW zone name for a graceful
