@@ -90,6 +90,57 @@ type ChangePasswordRequest = {
     OldPassword : string
     NewPassword : string
 }
+
+[<CLIMutable>]
+type CsvColumns = {
+    [<System.Text.Json.Serialization.JsonRequired>] Date : int
+    [<System.Text.Json.Serialization.JsonRequired>] Amount : int
+    [<System.Text.Json.Serialization.JsonRequired>] Currency : int
+    [<System.Text.Json.Serialization.JsonRequired>] Category : int
+    [<System.Text.Json.Serialization.JsonRequired>] Merchant : int
+    [<System.Text.Json.Serialization.JsonRequired>] Description : int
+}
+
+[<CLIMutable>]
+type CsvOptions = {
+    Columns : CsvColumns
+    Delimiter : string
+    DateFormat : string
+    DecimalSeparator : string
+    ExpenseSign : string
+    DefaultCurrency : string
+    DefaultCategory : string
+}
+
+type CsvPreviewRow = {
+    RowNumber : int
+    Status : string
+    Expense : ExpenseDto option
+    Errors : string list
+}
+
+[<CLIMutable>]
+type CsvCommitRequest = {
+    [<System.Text.Json.Serialization.JsonRequired>] SkipDuplicates : bool
+}
+
+[<CLIMutable>]
+type ImportBatch = {
+    Id : string
+    UserId : int
+    FileName : string
+    Status : string
+    CreatedAt : DateTime
+    ExpiresAt : DateTime
+    ValidRows : int
+    InvalidRows : int
+    IgnoredRows : int
+    DuplicateRows : int
+    ImportedRows : int
+    SkippedDuplicates : int
+    UndoDeletedRows : int
+    UndoPreservedRows : int
+}
 [<CLIMutable>]
 type PlannedSubscription = {
     SourceId : string

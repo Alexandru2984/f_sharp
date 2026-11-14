@@ -48,7 +48,9 @@ jobs:
       - name: Unit and storage regression tests
         run: dotnet test FinanceAnomalyDetector.sln --no-build -c Release --logger "trx;LogFileName=results.trx"
       - name: HTTP security and tenant isolation
-        run: python3 scripts/http_smoke.py src/FinanceAnomalyDetector/bin/Release/net10.0/FinanceAnomalyDetector.dll
+        run: |
+          python3 scripts/http_smoke.py src/FinanceAnomalyDetector/bin/Release/net10.0/FinanceAnomalyDetector.dll
+          python3 scripts/import_smoke.py src/FinanceAnomalyDetector/bin/Release/net10.0/FinanceAnomalyDetector.dll
       - name: Install locked development tools
         run: npm ci --ignore-scripts
       - name: JavaScript, OpenAPI and public metadata
@@ -62,7 +64,9 @@ jobs:
       - name: Publish self-contained deployment artifact
         run: dotnet publish src/FinanceAnomalyDetector/FinanceAnomalyDetector.fsproj -c Release -r linux-x64 --self-contained true -o .artifacts/publish --nologo
       - name: Verify the published binary
-        run: python3 scripts/http_smoke.py .artifacts/publish/FinanceAnomalyDetector.dll
+        run: |
+          python3 scripts/http_smoke.py .artifacts/publish/FinanceAnomalyDetector.dll
+          python3 scripts/import_smoke.py .artifacts/publish/FinanceAnomalyDetector.dll
       - name: Upload disposable test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

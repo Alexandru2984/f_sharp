@@ -115,6 +115,28 @@ module Storage =
             conn.Execute("ALTER TABLE Users ADD COLUMN SessionVersion TEXT NOT NULL DEFAULT ''") |> ignore
         conn.Execute("UPDATE Users SET SessionVersion = lower(hex(randomblob(32))) WHERE SessionVersion = ''") |> ignore
 
+        conn.Execute("""
+            CREATE TABLE IF NOT EXISTS ImportBatches(
+                Id TEXT PRIMARY KEY, UserId INTEGER NOT NULL REFERENCES Users(Id),
+                FileName TEXT NOT NULL, Status TEXT NOT NULL,
+                CreatedAt DATETIME NOT NULL, ExpiresAt DATETIME NOT NULL,
+                ValidRows INTEGER NOT NULL, InvalidRows INTEGER NOT NULL, IgnoredRows INTEGER NOT NULL,
+                DuplicateRows INTEGER NOT NULL, ImportedRows INTEGER NOT NULL DEFAULT 0,
+                SkippedDuplicates INTEGER NOT NULL DEFAULT 0, UndoDeletedRows INTEGER NOT NULL DEFAULT 0,
+                UndoPreservedRows INTEGER NOT NULL DEFAULT 0);
+            CREATE INDEX IF NOT EXISTS IX_ImportBatches_User_Status ON ImportBatches(UserId,Status,CreatedAt);
+            CREATE INDEX IF NOT EXISTS IX_ImportBatches_Expiry ON ImportBatches(Status,ExpiresAt);
+            CREATE TABLE IF NOT EXISTS ImportRows(
+                BatchId TEXT NOT NULL REFERENCES ImportBatches(Id) ON DELETE CASCADE,
+                RowNumber INTEGER NOT NULL, ExpenseJson TEXT NOT NULL, RowStatus TEXT NOT NULL, ErrorsJson TEXT NOT NULL,
+                PRIMARY KEY(BatchId,RowNumber));
+        """) |> ignore
+        if not (columnExists conn "Expenses" "ImportBatchId") then
+            conn.Execute("ALTER TABLE Expenses ADD COLUMN ImportBatchId TEXT") |> ignore
+        if not (columnExists conn "Expenses" "ImportUnedited") then
+            conn.Execute("ALTER TABLE Expenses ADD COLUMN ImportUnedited INTEGER NOT NULL DEFAULT 0") |> ignore
+        conn.Execute("CREATE INDEX IF NOT EXISTS IX_Expenses_ImportBatch ON Expenses(UserId,ImportBatchId)") |> ignore
+
         // Preserve each legacy budget in the account's dominant currency once.
         if not (columnExists conn "Budgets" "Currency") then
             use tx = conn.BeginTransaction()
@@ -246,7 +268,7 @@ module Storage =
         let sql = """
             UPDATE Expenses
             SET Amount = @Amount, Currency = @Currency, Category = @Category,
-                Merchant = @Merchant, Description = @Description, Date = @Date
+                Merchant = @Merchant, Description = @Description, Date = @Date, ImportUnedited = 0
             WHERE Id = @Id AND UserId = @UserId
         """
         conn.Execute(sql, {| Id = id; UserId = userId; Amount = expense.Amount; Currency = expense.Currency; Category = expense.Category; Merchant = expense.Merchant; Description = expense.Description; Date = expense.Date |}) > 0

@@ -363,6 +363,76 @@ module Program =
 
     let getAnomaliesHandler : HttpHandler =
         fun next ctx -> json (Storage.getAnomalies (getUserId ctx)) next ctx
+
+    // Bound simultaneous CSV parsing/commits independently of per-user throttling.
+    let private importGate = new System.Threading.SemaphoreSlim(2,2)
+
+    let withImportGate (handler: HttpHandler) : HttpHandler =
+        fun next ctx -> task {
+            let! acquired = importGate.WaitAsync(0,ctx.RequestAborted)
+            if not acquired then
+                return! (setStatusCode 429 >=> json {|error="Import processing is busy. Please retry shortly."|}) next ctx
+            else
+                try return! handler next ctx
+                finally importGate.Release() |> ignore
+        }
+
+    let bankCsvHandler preview : HttpHandler = withImportGate (fun next ctx -> task {
+        if not ctx.Request.HasFormContentType then return! badRequest "Upload one UTF-8 CSV file as multipart form data." next ctx
+        else
+            try
+                let! form = ctx.Request.ReadFormAsync(ctx.RequestAborted)
+                let file = form.Files.GetFile("file")
+                if isNull file || form.Files.Count<>1 || file.Length=0L then return! badRequest "Select one nonempty CSV file." next ctx
+                elif file.Length>MaxCsvUploadBytes then return! badRequest "File exceeds the 5 MB upload limit." next ctx
+                else
+                    use stream = file.OpenReadStream()
+                    use reader = new StreamReader(stream, System.Text.UTF8Encoding(false,true), false)
+                    if not preview then
+                        let delimiter = if form.ContainsKey("delimiter") then form["delimiter"].ToString() else "auto"
+                        return! json (BankCsv.inspect delimiter reader) next ctx
+                    else
+                        let raw = form["options"].ToString()
+                        if raw.Length>8192 then return! badRequest "CSV options are too large." next ctx
+                        else
+                            let options = System.Text.Json.JsonSerializer.Deserialize<CsvOptions>(raw, System.Text.Json.JsonSerializerOptions(PropertyNameCaseInsensitive=true))
+                            let parsed = BankCsv.parse options reader
+                            match ImportWorkflow.createPreview (getUserId ctx) file.FileName parsed with
+                            | Ok result -> return! json result next ctx
+                            | Error (code,message) -> return! (setStatusCode code >=> json {|error=message|}) next ctx
+            with
+            | :? System.Text.DecoderFallbackException -> return! badRequest "The file must use UTF-8 encoding." next ctx
+            | :? System.Text.Json.JsonException -> return! badRequest "Column mapping and import options must be valid JSON." next ctx
+            | :? CsvHelper.CsvHelperException -> return! badRequest "The CSV could not be read. Check quoting, delimiters and the 2,048-character field limit." next ctx
+            | :? ArgumentException as ex -> return! badRequest ex.Message next ctx
+            | :? InvalidDataException -> return! badRequest "Malformed or oversized multipart upload." next ctx
+            | :? BadHttpRequestException as ex -> return! (setStatusCode ex.StatusCode >=> json {|error="The upload exceeds request limits or is malformed."|}) next ctx
+    })
+
+    let importPreviewHandler id : HttpHandler =
+        withImportGate <| fun next ctx ->
+            match ImportWorkflow.getPreview (getUserId ctx) id with
+            | Ok result -> json result next ctx
+            | Error (code,message) -> (setStatusCode code >=> json {|error=message|}) next ctx
+
+    let commitImportHandler id : HttpHandler = withImportGate (fun next ctx -> task {
+        match! tryBindJson<CsvCommitRequest> ctx with
+        | Error message -> return! badRequest message next ctx
+        | Ok dto ->
+            match ImportWorkflow.commit (getUserId ctx) id dto.SkipDuplicates with
+            | Ok result ->
+                scheduleDetection ctx
+                return! json result next ctx
+            | Error (code,message) -> return! (setStatusCode code >=> json {|error=message|}) next ctx
+    })
+
+    let undoImportHandler id : HttpHandler = withImportGate (fun next ctx -> task {
+        match ImportWorkflow.undo (getUserId ctx) id with
+        | Ok result ->
+            scheduleDetection ctx
+            return! json result next ctx
+        | Error (code,message) -> return! (setStatusCode code >=> json {|error=message|}) next ctx
+    })
         
     let runAnomaliesHandler : HttpHandler =
         fun next ctx ->
@@ -416,6 +486,8 @@ module Program =
     let apiRoutes =
         requiresAuthentication authChallenge >=> choose [
             GET >=> choose [
+                route "/api/imports" >=> fun next ctx -> json (ImportWorkflow.history (getUserId ctx)) next ctx
+                routef "/api/imports/%s" importPreviewHandler
                 route "/api/expenses" >=> getExpensesHandler
                 route "/api/expenses/export" >=> exportCsvHandler
                 route "/api/anomalies" >=> getAnomaliesHandler
@@ -431,6 +503,10 @@ module Program =
                 route "/api/me" >=> fun next ctx -> json {| username = ctx.User.Identity.Name |} next ctx
             ]
             POST >=> choose [
+                route "/api/imports/inspect" >=> bankCsvHandler false
+                route "/api/imports/preview" >=> bankCsvHandler true
+                routef "/api/imports/%s/commit" commitImportHandler
+                routef "/api/imports/%s/undo" undoImportHandler
                 route "/api/expenses" >=> postExpenseHandler
                 route "/api/expenses/import-csv" >=> importCsvHandler
                 route "/api/anomalies/run" >=> runAnomaliesHandler
@@ -545,7 +621,7 @@ module Program =
                                     QueueLimit = 0))
                     if path = "/api/login" || path = "/api/register" then
                         fixedWindow ("auth:" + ip) 10
-                    elif path.StartsWith("/api/integrations/csharp") || path = "/api/account/change-password" || path = "/api/account/revoke-sessions" || path = "/api/anomalies/run" || path = "/api/demo-data" || path = "/api/expenses/import-csv" then
+                    elif path.StartsWith("/api/imports") || path.StartsWith("/api/integrations/csharp") || path = "/api/account/change-password" || path = "/api/account/revoke-sessions" || path = "/api/anomalies/run" || path = "/api/demo-data" || path = "/api/expenses/import-csv" then
                         fixedWindow ("heavy:" + principalId) 15
                     elif path.StartsWith("/api/") then
                         fixedWindow ("api:" + principalId) 240
@@ -585,6 +661,7 @@ module Program =
                    options.SlidingExpiration <- true
                ) |> ignore
         builder.Services.AddAuthorization() |> ignore
+        builder.Services.AddHostedService<ImportPreviewCleanup>() |> ignore
         
         let app = builder.Build()
         
@@ -612,7 +689,7 @@ module Program =
                 headers.CacheControl <- "no-store"
                 headers.Pragma <- "no-cache"
                 headers["X-Robots-Tag"] <- "noindex, nofollow"
-                if ctx.Request.Path.Value <> "/api/expenses/import-csv" then
+                if not (List.contains ctx.Request.Path.Value ["/api/expenses/import-csv"; "/api/imports/inspect"; "/api/imports/preview"]) then
                     let limit = ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>()
                     if not (isNull limit) && not limit.IsReadOnly then limit.MaxRequestBodySize <- Nullable 65536L
             return! next.Invoke(ctx)

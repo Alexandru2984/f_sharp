@@ -5,6 +5,8 @@ open System.IO
 open Xunit
 open FinanceAnomalyDetector
 open TestHelpers
+open Dapper
+open Microsoft.Data.Sqlite
 
 // All storage-touching tests live in this single module: Storage keeps one
 // process-wide connection string, so they must share the same temp database.
@@ -21,6 +23,104 @@ let private freshUser () =
     initDb.Force()
     let user = Storage.createUser (sprintf "user_%O" (Guid.NewGuid())) "hash"
     user.Id
+
+let private previewImport userId dtos =
+    let parsed : BankCsv.Parsed = {Rows=dtos |> List.mapi (fun i dto -> {RowNumber=i+2;Status="ready";Expense=Some dto;Errors=[]});TotalRows=dtos.Length}
+    match ImportWorkflow.createPreview userId "bank.csv" parsed with Ok p -> p | Error e -> failwithf "%A" e
+
+let private ok = function Ok value -> value | Error error -> failwithf "%A" error
+
+[<Fact>]
+let ``preview saves no expenses and detects existing and within-file duplicates`` () =
+    let user = freshUser()
+    let dto = mkDto 10m "Food" "Shop" (DateTime(2026,11,3))
+    Storage.insertExpense user dto |> ignore
+    let newDto = {dto with Amount=20m}
+    let preview = previewImport user [dto;newDto;newDto]
+    Assert.Equal(2,preview.duplicateRows)
+    Assert.Equal(1,preview.readyRows)
+    Assert.Single(Storage.getAllExpenses user) |> ignore
+    let receipt = ImportWorkflow.commit user preview.batch.id true |> ok
+    Assert.Equal(1,receipt.importedRows)
+    Assert.Equal(2,receipt.skippedDuplicates)
+    Assert.Equal(2,(Storage.getAllExpenses user).Length)
+
+[<Fact>]
+let ``preview and commit are tenant scoped and replay is idempotent`` () =
+    let owner, other = freshUser(),freshUser()
+    let preview = previewImport owner [mkDto 12m "Food" "Shop" (DateTime(2026,11,3))]
+    Assert.True(ImportWorkflow.getPreview other preview.batch.id |> Result.isError)
+    Assert.True(ImportWorkflow.commit other preview.batch.id false |> Result.isError)
+    ImportWorkflow.commit owner preview.batch.id true |> ok |> ignore
+    ImportWorkflow.commit owner preview.batch.id false |> ok |> ignore
+    Assert.Single(Storage.getAllExpenses owner) |> ignore
+    Assert.Empty(Storage.getAllExpenses other)
+    Assert.Empty(ImportWorkflow.history other)
+    Assert.True(ImportWorkflow.undo other preview.batch.id |> Result.isError)
+
+[<Fact>]
+let ``duplicate check is repeated atomically at commit time`` () =
+    let user = freshUser()
+    let dto = mkDto 10m "Food" "Shop" (DateTime(2026,11,3))
+    let preview = previewImport user [dto;{dto with Amount=25m}]
+    Storage.insertExpense user dto |> ignore
+    let receipt = ImportWorkflow.commit user preview.batch.id true |> ok
+    Assert.Equal(1,receipt.importedRows)
+    Assert.Equal(1,receipt.skippedDuplicates)
+
+[<Fact>]
+let ``explicit duplicate inclusion keeps legitimate repeated payments`` () =
+    let user = freshUser()
+    let dto = mkDto 10m "Food" "Shop" (DateTime(2026,11,3))
+    let preview = previewImport user [dto;dto]
+    let receipt = ImportWorkflow.commit user preview.batch.id false |> ok
+    Assert.Equal(2,receipt.importedRows)
+    Assert.Equal(0,receipt.skippedDuplicates)
+
+[<Fact>]
+let ``undo preserves edited and manually entered expenses and can be retried`` () =
+    let user = freshUser()
+    let dto = mkDto 10m "Food" "Imported" (DateTime(2026,11,3))
+    let preview = previewImport user [dto;{dto with Amount=20m}]
+    ImportWorkflow.commit user preview.batch.id false |> ok |> ignore
+    let edited = Storage.getAllExpenses user |> List.find (fun e -> e.Amount=10m)
+    Storage.updateExpense user edited.Id {dto with Category="Reviewed"} |> ignore
+    Storage.insertExpense user {dto with Merchant="Manual"} |> ignore
+    let undone = ImportWorkflow.undo user preview.batch.id |> ok
+    Assert.Equal(1,undone.undoDeletedRows)
+    Assert.Equal(1,undone.undoPreservedRows)
+    Assert.Equal(2,(Storage.getAllExpenses user).Length)
+    let repeated = ImportWorkflow.undo user preview.batch.id |> ok
+    Assert.Equal(undone.undoDeletedRows,repeated.undoDeletedRows)
+    Assert.True(ImportWorkflow.commit user preview.batch.id true |> Result.isError)
+
+[<Fact>]
+let ``expired previews are rejected and cleanup removes their staged rows`` () =
+    let user = freshUser()
+    let preview = previewImport user [mkDto 10m "Food" "Shop" (DateTime(2026,11,3))]
+    use conn = new SqliteConnection(Storage.connectionString)
+    conn.Execute("UPDATE ImportBatches SET ExpiresAt=@Expired WHERE Id=@Id", {|Expired=DateTime.UtcNow.AddHours(-1.0);Id=preview.batch.id|}) |> ignore
+    Assert.True(ImportWorkflow.commit user preview.batch.id false |> Result.isError)
+    ImportWorkflow.pruneExpired()
+    Assert.Equal(0,conn.QuerySingle<int>("SELECT COUNT(*) FROM ImportRows WHERE BatchId=@Id", {|Id=preview.batch.id|}))
+
+[<Fact>]
+let ``only one pending preview per user is retained`` () =
+    let user = freshUser()
+    let dto = mkDto 10m "Food" "Shop" (DateTime(2026,11,3))
+    let first = previewImport user [dto]
+    let second = previewImport user [dto]
+    Assert.True(ImportWorkflow.getPreview user first.batch.id |> Result.isError)
+    Assert.Equal(second.batch.id,(ImportWorkflow.getPreview user second.batch.id |> ok).batch.id)
+
+[<Fact>]
+let ``concurrent confirmations insert a batch exactly once`` () =
+    let user = freshUser()
+    let preview = previewImport user [mkDto 10m "Food" "Shop" (DateTime(2026,11,3))]
+    let attempts = [| for _ in 1..2 -> System.Threading.Tasks.Task.Run(fun () -> ImportWorkflow.commit user preview.batch.id true) |]
+    let results = System.Threading.Tasks.Task.WhenAll(attempts).GetAwaiter().GetResult()
+    Assert.All(results,fun result -> Assert.True(Result.isOk result))
+    Assert.Single(Storage.getAllExpenses user) |> ignore
 
 [<Fact>]
 let ``createUser and getUserByUsername roundtrip`` () =
