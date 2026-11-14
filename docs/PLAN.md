@@ -15,7 +15,7 @@ Fiecare etapă încheiată are commit separat cu identitatea umană folosită î
 
 ## Backlog după această livrare
 
-- Import cu preview și maparea coloanelor băncilor, deduplicare cu confirmare și anularea unui lot.
+- Preseturi pentru exporturile băncilor și reguli personale de clasificare pentru importul CSV deja implementat.
 - Obiective de economisire cu contribuții, venituri și cashflow separat de cheltuieli.
 - Reguli personale pentru categorisire și praguri, explicarea scorului și istoricul deciziilor.
 - WebAuthn/passkeys și recuperare cont cu flux verificat; fără resetare prin email neverificat.
@@ -28,6 +28,24 @@ Fiecare etapă încheiată are commit separat cu identitatea umană folosită î
 - Landing page publică, onboarding ghidat, tur interactiv și mod demonstrativ izolat de date personale.
 
 Funcțiile de mai sus sunt opțiuni prioritizate pentru iterații ulterioare; nu sunt prezentate ca implementate.
+
+## Import CSV cu verificare înainte de salvare
+
+Etapă implementată: alegere fișier → mapare coloane/formate → previzualizare → confirmare.
+Suportă delimitatori virgulă/punct și virgulă/tab, date explicite, zecimale locale și
+selectarea semnului pentru cheltuieli; creditele nu devin automat cheltuieli. Totalurile
+sunt separate pe monedă. Duplicate candidate din fișier și istoricul existent, cu
+decizie explicită și reverificare în tranzacție. Confirmare/retry și anulare idempotente.
+
+Istoric al ultimelor 20 de loturi, reluarea previzualizării după refresh, expirare la
+15 minute, countdown și ștergere imediată la cerere. Anularea păstrează tranzacțiile
+editate; triggerul SQLite protejează și modificările făcute cu un binar anterior după
+rollback. Interfață verificată la 1440/390/320 px, tastatură și WCAG automat.
+
+Verificări: 135 teste F#/SQLite, 48 HTTP existente + 27 HTTP pentru import, 141 browser
+existente + 81 pentru import. Testele folosesc numai conturi, fișiere și baze temporare.
+Contractul, limitele, retenția previzualizărilor și modelul de amenințări sunt descrise
+în [CSV-IMPORT.md](CSV-IMPORT.md). CI include probele noi; execuția GitHub necesită push-ul operatorului.
 
 ## Livrare verificată
 

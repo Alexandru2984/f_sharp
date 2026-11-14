@@ -8,6 +8,7 @@ const cleanState = structuredClone(app.state);
 Object.assign(app, {
     resetPrivateState() {
         this.pageAbort?.abort();
+        this.clearCsvDraft?.();
         this.destroyCharts();
         this.state = structuredClone(cleanState);
     },

@@ -32,6 +32,7 @@ const app = {
         filters: { search: '', category: '', from: '', to: '', currency: '', minAmount: '', maxAmount: '', sort: 'newest' },
         insights: null,
         integrationView: null,
+        importHistory: [],
         anomalySeverity: '',
         isRegistering: false,
         username: null
@@ -65,7 +66,9 @@ const app = {
                 if (body.error) message = body.error;
                 else if (body.errors) message = body.errors.join(' ');
             } catch { /* non-JSON body */ }
-            throw new Error(message);
+            const error = new Error(message);
+            error.status = res.status;
+            throw error;
         }
         return res.json();
     },
@@ -126,6 +129,7 @@ const app = {
         const navigationId = this.navigationId = (this.navigationId || 0) + 1;
         if (page !== 'login' && location.hash !== '#' + page) history.pushState(null, '', '#' + page);
         this.currentPage = page;
+        if (page !== 'import') this.clearCsvDraft?.();
         document.querySelector('.navbar').classList.remove('menu-open');
         document.getElementById('menu-toggle')?.setAttribute('aria-expanded', 'false');
         this.destroyCharts();
@@ -150,6 +154,8 @@ const app = {
                 if (navigationId !== this.navigationId) return;
                 this.renderExpensesPage(content);
             } else if (page === 'import') {
+                this.state.importHistory = await this.fetchAPI('/api/imports');
+                if (navigationId !== this.navigationId) return;
                 this.renderImportPage(content);
             } else if (page === 'budgets') {
                 const [budgets, categories, currencies] = await Promise.all([
@@ -342,25 +348,6 @@ const app = {
             if (!document.getElementById('modal-backdrop').classList.contains('hidden')) { this.closeModal(); await this.showPage('expenses'); }
             else { form.reset(); this.enhancePage?.(); }
         });
-    },
-
-    async submitCsv(form) {
-        const file = form.querySelector('input[type=file]').files[0];
-        if (!file) return;
-        if (file.size > 5 * 1024 * 1024) { this.toast('File exceeds the 5 MB limit.', 'error'); return; }
-        const formData = new FormData();
-        formData.append('file', file);
-        const resultEl = document.getElementById('csvResult');
-        try {
-            const res = await this.fetchAPI('/api/expenses/import-csv', { method: 'POST', body: formData });
-            resultEl.innerHTML = `
-                <p style="color:var(--success-color)">Imported: ${res.importedRows}</p>
-                <p style="color:var(--error-color)">Skipped: ${res.skippedRows}</p>
-                ${res.validationErrors.slice(0, 5).map(e => `<p style="color:var(--text-secondary); font-size:0.8rem;">${escapeHTML(e)}</p>`).join('')}
-            `;
-        } catch (err) {
-            resultEl.textContent = 'Import failed: ' + err.message;
-        }
     },
 
     async saveBudget(form) {
@@ -655,10 +642,11 @@ const app = {
 
     renderImportPage(el) {
         el.innerHTML = `
-            <h1>Add an expense</h1>
-            <div class="two-col">
-                <div class="card">
-                    <h3 style="margin-bottom:1rem;">Manual Entry</h3>
+            <div class="page-heading"><div><p class="eyebrow">Your data, your decision</p><h1>Add your data</h1><p class="muted">Add a single expense or review a CSV statement before importing.</p></div></div>
+            <div class="import-layout">
+                <section class="card"><div id="csv-workflow">${this.renderCsvWizard()}</div></section>
+                <details class="card import-manual">
+                    <summary>Single expense <span class="fine-print">Open quick entry</span></summary>
                     <form data-form="manual-expense">
                         <div class="form-group"><label>Amount</label><input type="number" step="0.01" name="amount" required></div>
                         <div class="form-group"><label>Currency</label><input type="text" name="currency" value="${escapeHTML(this.state.currency || this.state.stats?.currency || 'USD')}" minlength="3" maxlength="3" pattern="[A-Za-z]{3}" required></div>
@@ -668,20 +656,9 @@ const app = {
                         <div class="form-group"><label>Date</label><input type="datetime-local" name="date" required></div>
                         <button type="submit" class="btn">Save Expense</button>
                     </form>
-                </div>
-                <div class="card">
-                    <h3 style="margin-bottom:1rem;">CSV Import</h3>
-                    <p style="color:var(--text-secondary); margin-bottom:1rem;">CSV must have headers: Date, Amount, Currency, Category, Merchant, Description. Max 5 MB / 10,000 rows.</p>
-                    <form data-form="csv-import">
-                        <div class="form-group">
-                            <input type="file" name="file" accept=".csv" required>
-                        </div>
-                        <button type="submit" class="btn">Upload CSV</button>
-                        <button type="button" class="btn btn-outline" data-action="download-template">Download template</button>
-                    </form>
-                    <div id="csvResult" style="margin-top: 1rem;"></div>
-                </div>
+                </details>
             </div>
+            <section id="csv-history">${this.renderCsvHistory()}</section>
         `;
     },
 
@@ -891,6 +868,10 @@ document.addEventListener('click', async e => {
         case 'copy-expense': app.copyExpense(id); break;
         case 'revoke-sessions': app.revokeSessions(); break;
         case 'download-template': app.downloadTemplate(); break;
+        case 'csv-reset': app.resetCsvWizard(); break;
+        case 'csv-back': app.backToCsvMapping(); break;
+        case 'csv-resume': app.resumeCsvPreview(actionEl.dataset.batchId); break;
+        case 'csv-undo': app.confirmCsvUndo(actionEl.dataset.batchId); break;
         case 'period-month': app.applyPeriod('month'); break;
         case 'period-last30': app.applyPeriod('last30'); break;
         case 'period-year': app.applyPeriod('year'); break;
@@ -940,7 +921,10 @@ document.addEventListener('submit', async e => {
             case 'login': await app.submitLogin(form); break;
             case 'register': await app.submitRegister(form); break;
             case 'manual-expense': await app.submitManual(form); break;
-            case 'csv-import': await app.submitCsv(form); break;
+            case 'csv-inspect': await app.inspectCsv(form); break;
+            case 'csv-preview': await app.previewCsv(form); break;
+            case 'csv-commit': await app.commitCsv(form); break;
+            case 'csv-undo': await app.undoCsv(form); break;
             case 'budget': await app.saveBudget(form); break;
             case 'edit-expense': await app.submitEditExpense(form); break;
             case 'change-password': await app.submitPasswordChange(form); break;
@@ -956,6 +940,8 @@ document.addEventListener('submit', async e => {
                 break;
         }
     } catch (error) {
+        const inlineError = form.dataset.form.startsWith('csv-') && document.getElementById('csv-import-error');
+        if (inlineError && error.name !== 'AbortError' && error.message !== 'Unauthorized') inlineError.textContent=error.message;
         if (error.name !== 'AbortError' && error.message !== 'Unauthorized') app.toast(error.message, 'error');
     } finally {
         delete form.dataset.busy;

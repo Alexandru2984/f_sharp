@@ -81,6 +81,7 @@ const AxeBuilder = require('@axe-core/playwright').default;
             check(await page.locator('#modal-backdrop').evaluate(el=>el.classList.contains('hidden')),'Escape closes modal');
             await navigate('reports');
             await navigate('import');
+            await page.locator('.import-manual summary').click();
             await page.locator('[data-form="manual-expense"] [name="merchant"]').fill('<img src=x onerror=alert(1)>');
             await page.locator('[data-form="manual-expense"] [name="amount"]').fill('14.50');
             await page.locator('[data-form="manual-expense"] [name="category"]').fill('Groceries');

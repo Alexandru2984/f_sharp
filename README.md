@@ -28,6 +28,7 @@ late-night transactions. The frontend is a dependency-free vanilla JS SPA
 - **C# Expense Tracker integration** — link a personal read-only token to import subscription plans, upcoming payments and price alerts. Encrypted credentials, revocation, atomic refresh and per-user isolation; planned payments never create actual expenses. [Contract and setup](docs/CSHARP-INTEGRATION.md).
 - **Spending insights** — current-month forecast, daily average, same-period comparison, no-spend days, weekday breakdown and an interactive monthly-target planner. Forecasts use UTC calendar days through today and exclude future entries.
 - **Responsive workspace** — desktop and mobile navigation, light/dark themes, keyboard-accessible dialogs, mobile table cards and browser-tested layouts down to 320 px.
+- **Reviewed bank CSV imports** — map arbitrary columns, choose decimal/date formats and debit direction, preview duplicate candidates and currency-separated totals, resume after refresh and undo a batch while preserving edited expenses. [Workflow and limits](docs/CSV-IMPORT.md).
 - **Recurring charge detection** — subscriptions/rent/utilities identified by
   amount stability across 3+ distinct months, separated by currency, with estimated next-payment dates and annualized commitments.
 - **Multi-currency** — money aggregates never mix currencies; every stats
@@ -56,6 +57,8 @@ src/FinanceAnomalyDetector/
   AnomalyRules.fs  # pure detection rules
   AnomalyEngine.fs # orchestration + resolution memory
   CsvImport.fs     # pure CSV parsing
+  BankCsv.fs       # mapped bank CSV formats and strict numeric/date parsing
+  ImportWorkflow.fs # private previews, atomic duplicate decisions and safe batch undo
   Stats.fs         # pure aggregations + storage-backed wrappers
   Insights.fs      # pure forecasts and recurring commitment summaries
   Program.fs       # Giraffe routes, middleware, config
@@ -135,6 +138,7 @@ Summary:
 | POST | `/api/expenses` | create expense |
 | PUT / DELETE | `/api/expenses/{id}` | update / delete (cascades anomalies) |
 | POST | `/api/expenses/import-csv` | bulk import |
+| GET/POST/DELETE | `/api/imports` and subroutes | reviewed CSV upload, previews, history, commit and safe undo |
 | GET | `/api/expenses/export` | CSV download |
 | GET | `/api/anomalies` | open anomalies |
 | POST | `/api/anomalies/run` | run the detection engine |

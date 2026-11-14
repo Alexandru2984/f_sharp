@@ -60,7 +60,9 @@ jobs:
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: Desktop, mobile, accessibility and product flows
-        run: node scripts/browser_smoke.cjs src/FinanceAnomalyDetector/bin/Release/net10.0/FinanceAnomalyDetector.dll
+        run: |
+          node scripts/browser_smoke.cjs src/FinanceAnomalyDetector/bin/Release/net10.0/FinanceAnomalyDetector.dll
+          node scripts/browser_import_smoke.cjs src/FinanceAnomalyDetector/bin/Release/net10.0/FinanceAnomalyDetector.dll
       - name: Publish self-contained deployment artifact
         run: dotnet publish src/FinanceAnomalyDetector/FinanceAnomalyDetector.fsproj -c Release -r linux-x64 --self-contained true -o .artifacts/publish --nologo
       - name: Verify the published binary
@@ -76,5 +78,6 @@ jobs:
             **/TestResults/*.trx
             .artifacts/dashboard-*.png
             .artifacts/viewport-*.png
+            .artifacts/import-review-*.png
           retention-days: 7
           if-no-files-found: ignore

@@ -218,5 +218,43 @@ summary { cursor:pointer; padding:12px 0; color:var(--primary-color); font-size:
 .integration-alert p { margin-block:10px; }
 .integration-alert .badge { white-space:normal; }
 @media(max-width:720px) { .integration-connection .section-actions .btn { white-space:normal; } }
+
+.import-steps { display:flex; list-style:none; padding:0; gap:10px; margin:18px 0 24px; flex-wrap:wrap; }
+.import-layout { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1fr); align-items:start; gap:24px; margin-block:24px; }
+.import-manual summary { cursor:pointer; font-size:16px; font-weight:700; }
+.import-manual summary span { display:block; padding-left:16px; font-weight:400; }
+.import-manual form { margin-top:20px; }
+.import-steps li { display:flex; align-items:center; gap:6px; color:var(--text-secondary); font-size:12px; }
+.import-steps li span { border:1px solid var(--border-color); border-radius:50%; width:24px; height:24px; display:grid; place-items:center; }
+.import-steps [aria-current=step] { color:var(--primary-color); font-weight:700; }
+.import-steps [aria-current=step] span { border-color:var(--primary-color); }
+.import-fieldset { border:0; padding:0; margin:20px 0; min-width:0; }
+.import-fieldset legend { font-size:14px; font-weight:700; margin-bottom:12px; }
+.import-mapping { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+.import-mapping label { display:flex; flex-direction:column; gap:6px; font-size:13px; min-width:0; }
+.import-mapping select { text-overflow:ellipsis; }
+.import-counts { display:flex; gap:8px; flex-wrap:wrap; margin:18px 0; }
+.import-counts span { background:var(--surface-raised); border-radius:8px; padding:8px 12px; font-size:12px; }
+.check-label { display:flex; gap:10px; align-items:center; font-weight:650; }
+.check-label input[type=checkbox] { width:20px; min-height:20px; flex:0 0 20px; accent-color:var(--primary-color); }
+.import-totals { padding:14px; border:1px solid var(--border-color); border-radius:10px; margin:14px 0; }
+.import-totals span { display:block; font-variant-numeric:tabular-nums; }
+.import-history { display:grid; gap:14px; }
+.import-history-item { display:flex; justify-content:space-between; align-items:center; gap:16px; }
+.import-history-item h3,#csv-workflow strong { overflow-wrap:anywhere; }
+#csv-workflow h3,.import-history-item h3 { font-size:15px; letter-spacing:normal; text-transform:none; }
+.import-history-item .btn { flex-shrink:0; }
+.import-sample { margin-top:20px; }
+#csv-workflow { min-width:0; scroll-margin-top:100px; }
+#csv-workflow td { overflow-wrap:anywhere; }
+.import-receipt { padding-block:10px 18px; }
+#csv-import-error:not(:empty) { color:var(--error-color); margin-top:12px; }
+@media(max-width:540px) {
+    .import-mapping { grid-template-columns:minmax(0,1fr); }
+    .import-history-item { align-items:stretch; flex-direction:column; }
+    #csv-workflow .section-actions { align-items:stretch; }
+    #csv-workflow .section-actions .btn { flex:1 1 100%; }
+}
+@media(max-width:850px) { .import-layout { grid-template-columns:minmax(0,1fr); } }
 .connect-plans-action { max-width:100%; white-space:normal; }
 .planning-alert,.integration-alert { overflow-wrap:anywhere; }

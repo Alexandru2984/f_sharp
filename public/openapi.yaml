@@ -468,6 +468,141 @@ paths:
           description: Dismissed
         '404':
           description: No such alert for this user
+  /api/imports:
+    get:
+      summary: Latest 20 owned import receipts and current unexpired preview
+      responses:
+        '200':
+          description: Batch metadata, no raw CSV or other account data
+  /api/imports/inspect:
+    post:
+      summary: Inspect UTF-8 CSV columns without saving expenses
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - file
+              properties:
+                file: &id009
+                  type: string
+                  format: binary
+                delimiter:
+                  type: string
+                  default: auto
+                  enum:
+                  - auto
+                  - ','
+                  - ;
+                  - "\t"
+      responses:
+        '200':
+          description: headers, five bounded sample records, totalRows, detected delimiter
+        '400':
+          description: Invalid CSV, encoding, field/row/column limits
+        '429':
+          description: Import concurrency or rate limit
+  /api/imports/preview:
+    post:
+      summary: Stage an owned 15-minute CSV preview with duplicate candidates and currency-separated totals
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - file
+              - options
+              properties:
+                file: *id009
+                options:
+                  type: string
+                  description: JSON-encoded CsvImportOptions; required
+      responses:
+        '200':
+          description: batch, first 100 assessed rows, totals for the whole file, readyRows and duplicateRows
+        '400':
+          description: Invalid mapping/formats or CSV limits
+        '429':
+          description: Staging capacity, concurrency or rate limit
+  /api/imports/{id}:
+    parameters:
+    - &id010
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Opaque import batch identifier; always scoped to the current user
+    get:
+      summary: Resume an owned unexpired preview
+      responses:
+        '200':
+          description: Preview with freshly checked duplicate candidates
+        '404':
+          description: Not found / another account / cleaned expired preview
+        '409':
+          description: Already committed or undone
+        '410':
+          description: Expired; upload again
+    delete:
+      summary: Discard only an owned pending preview and its staged records
+      responses:
+        '200':
+          description: Discarded; no actual expenses changed
+        '404':
+          description: Not owned, missing or already committed
+  /api/imports/{id}/commit:
+    parameters:
+    - *id010
+    post:
+      summary: Atomically commit a preview; retries return the original receipt
+      description: Rechecks duplicates within the transaction. Invalid/opposite-direction rows are excluded. No
+        automatic modification of C# plans.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - skipDuplicates
+              properties:
+                skipDuplicates:
+                  type: boolean
+                  description: Explicitly skip duplicate candidates, or keep legitimate repeated charges
+      responses:
+        '200':
+          description: Batch receipt with importedRows and skippedDuplicates
+        '400':
+          description: Missing explicit duplicate decision
+        '404':
+          description: Not found / not owned
+        '409':
+          description: No selected rows or previously undone
+        '410':
+          description: Preview expired
+        '429':
+          description: Concurrency/rate limit
+  /api/imports/{id}/undo:
+    parameters:
+    - *id010
+    post:
+      summary: Undo only untouched expenses from an owned committed batch
+      description: Preserves edited/manual/other-batch expenses and removes deleted expenses' anomalies. Retry returns
+        the original undo receipt.
+      responses:
+        '200':
+          description: Batch receipt with undoDeletedRows and undoPreservedRows
+        '404':
+          description: Not found / not owned
+        '409':
+          description: Not committed yet
+        '429':
+          description: Concurrency/rate limit
 components:
   parameters:
     Currency:
@@ -536,6 +671,88 @@ components:
       required:
       - username
       - password
+    CsvImportOptions:
+      type: object
+      required:
+      - columns
+      - delimiter
+      - dateFormat
+      - decimalSeparator
+      - expenseSign
+      - defaultCurrency
+      - defaultCategory
+      properties:
+        columns:
+          type: object
+          required:
+          - date
+          - amount
+          - currency
+          - category
+          - merchant
+          - description
+          properties:
+            date:
+              type: integer
+              minimum: 0
+              maximum: 31
+              description: Zero-based index; optional -1 uses default/empty value
+            amount:
+              type: integer
+              minimum: 0
+              maximum: 31
+              description: Zero-based index; optional -1 uses default/empty value
+            currency:
+              type: integer
+              minimum: -1
+              maximum: 31
+              description: Zero-based index; optional -1 uses default/empty value
+            category:
+              type: integer
+              minimum: -1
+              maximum: 31
+              description: Zero-based index; optional -1 uses default/empty value
+            merchant:
+              type: integer
+              minimum: -1
+              maximum: 31
+              description: Zero-based index; optional -1 uses default/empty value
+            description:
+              type: integer
+              minimum: -1
+              maximum: 31
+              description: Zero-based index; optional -1 uses default/empty value
+        delimiter:
+          type: string
+          enum:
+          - auto
+          - ','
+          - ;
+          - "\t"
+        dateFormat:
+          type: string
+          enum:
+          - iso
+          - dd/MM/yyyy
+          - MM/dd/yyyy
+          - dd.MM.yyyy
+        decimalSeparator:
+          type: string
+          enum:
+          - .
+          - ','
+        expenseSign:
+          type: string
+          enum:
+          - positive
+          - negative
+        defaultCurrency:
+          type: string
+          pattern: ^[A-Za-z]{3}$
+        defaultCategory:
+          type: string
+          minLength: 1
+          maxLength: 100
   securitySchemes:
     cookieAuth:
       type: apiKey
