@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily verified encrypted Finance backup outside the VPS
+
+[Timer]
+OnCalendar=*-*-* 04:05:00
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

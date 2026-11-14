@@ -179,8 +179,10 @@ exceed 72 UTF-8 bytes. Existing bounded legacy passwords can still sign in.
 
 The [audit](docs/AUDIT-2026-11-14.md) documents findings, evidence and limitations.
 The [delivery plan and backlog](docs/PLAN.md) separates shipped work from future ideas.
-Remaining operational work includes encrypted off-host backups, an alert destination/on-call,
-a dedicated verified TLS ingress in the shared Cloudflare Tunnel, and incident handling for
-the historical database backup previously committed to Git. Deleting that file from the
-current tree does not remove it from history or clones. Password resets/history rewriting
-require operator coordination. This repo does not claim a completed external penetration test.
+Encrypted off-host recovery now uses the VPS's existing crypt remote, with download and
+restore verification; see [recovery operations](docs/OPERATIONS.md). Remaining operational
+work includes an external alert destination/on-call and independent custody of the backup
+decryption credentials. Dedicated F#/C# tunnel rules now verify their origin certificates.
+The audit corrects the earlier claim about a database in Git: no database/key blob was found
+in the complete local history or a fresh mirror of published refs; other clones/caches
+were not inspected. This repo does not claim a completed external penetration test.

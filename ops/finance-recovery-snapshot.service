@@ -1,0 +1,30 @@
+[Unit]
+Description=Bundle verified Finance database and DataProtection keys for disaster recovery
+Requires=finance-backup.service
+After=finance-backup.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+ExecStart=/usr/bin/python3 /usr/local/libexec/finance-ops/recovery_archive.py
+ReadWritePaths=/var/backups/finance-recovery
+ReadOnlyPaths=/var/backups/finance-anomaly-detector /var/lib/finance-anomaly-detector/keys
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+LimitCORE=0
+MemoryMax=256M
+TasksMax=16
+TimeoutStartSec=5min

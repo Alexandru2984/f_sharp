@@ -23,8 +23,67 @@ A nonexistent source is an error. SQLite may need to create WAL/SHM sidecars eve
 read-only connection when a cleanly closed WAL database has no sidecars. The backup unit
 therefore permits writing the state directory while mounting the main DB and key ring
 read-only; this cold-WAL case was tested in a disposable systemd sandbox.
-A backup only protects against local mistakes until an
-**encrypted off-host copy** is configured. No external destination is configured by this repo.
+Encrypted off-host recovery is configured below. The database-only daily snapshots remain
+useful for small local rollbacks; they are not the complete disaster recovery package.
+
+## Encrypted off-host disaster recovery
+
+`finance-offsite.timer` runs daily at 04:05 with up to ten minutes of jitter. Its
+dependencies take a fresh verified SQLite snapshot and bundle it with the DataProtection
+key ring. The local-only staging service runs without network access. The upload service
+uses the dedicated `finance-offsite` UID, cannot read live application state, and receives
+only frozen, root-owned bundles plus a private systemd credential. Runners are installed
+root-owned under `/usr/local/libexec/finance-ops`; no scheduled root code runs from Git.
+
+The destination is the VPS's existing encrypted Google Drive remote, in the separate prefix
+`gdrive-vps-crypt:apps/f.micutu.com`. Only the Drive and crypt sections are copied to
+`/etc/finance-anomaly-detector/offsite-rclone.conf` (root 0600); unrelated R2 credentials
+are excluded. Crypt encrypts file contents and names before upload. The Drive credential
+itself has existing account-level permissions, not a provider-enforced Finance-only scope;
+the worker sandbox and fixed destination constrain normal execution, but credential theft
+could affect other data accessible to that Drive credential.
+
+Success requires download of the remote file, byte-level SHA-256 agreement, bounded safe
+archive validation, SQLite integrity/foreign keys and validation of every key file/hash.
+There is no `tar.extractall`, symlink following or arbitrary archive path extraction.
+Failures do not replace the last verified timestamp with a false success. Current status:
+
+```sh
+sudo systemctl status finance-offsite.timer finance-offsite.service
+sudo cat /var/lib/finance-offsite/status.json
+sudo systemctl start finance-offsite.service
+```
+
+Fourteen complete local recovery bundles are retained in `/var/backups/finance-recovery`
+(root:finance-offsite 0750, files 0640). Remote uploads use unique names and `--immutable`;
+there is no remote deletion or sync. Review remote retention as usage grows. The first
+production bundle was uploaded, downloaded and verified on 2026-11-14; it contained the
+database and two matching key files. Temporary restore files are private and removed.
+
+Installation/update (no automatic transfer or application restart):
+
+```sh
+sudo python3 scripts/install_recovery_ops.py
+sudo systemctl start finance-offsite.service
+sudo systemctl enable --now finance-offsite.timer
+```
+
+For total VPS loss, recover the existing rclone Drive+crypt configuration from a separate
+private operator copy/password manager. **The encrypted remote is not recoverable without
+its crypt passwords and Drive access.** Do not upload that decryption configuration into
+the same backup or commit it. Keeping an operator-controlled copy away from this VPS is
+an operator custody step; automation cannot prove that an independent copy exists.
+
+On a replacement host, download the chosen bundle with that config to a new 0700 working
+directory, verify it using `python3 scripts/recovery_archive.py --verify /private/bundle.tar.gz`,
+then restore only `finance.db` and the validated `keys/key-UUID.xml` members into private
+staging paths. Apply the stop/preserve/restore procedure above, and set financeapp ownership
+with 0600 files and a 0700 key directory. Recreate nonsecret service settings separately.
+Never overwrite live state as part of a verification drill. For existing connections, the
+original key ring is required to decrypt their saved C# tokens.
+
+References: [rclone crypt](https://rclone.org/crypt/),
+[download-based checking](https://rclone.org/commands/rclone_check/).
 
 For a restore drill, decompress an archive into a NEW private temporary directory, run
 `sqlite3 /temporary/restore.db 'PRAGMA integrity_check; PRAGMA foreign_key_check;'`, then
