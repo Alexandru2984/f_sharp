@@ -66,9 +66,12 @@ the previous unit, environment and release link automatically. Check the externa
 separately (Cloudflare bot rules may treat automated clients differently).
 
 For an operator-requested rollback, switch `current` to the previous retained release and
-restart `finance-anomaly-detector`. Keep the live DB: migrations in this delivery are
-backward compatible with the previous binary's column-based queries. Restore a database
-only after assessing the loss of transactions recorded since the snapshot.
+restart `finance-anomaly-detector`. Keep the live DB when switching between the new .NET 10
+releases with the same schema. The currency-aware budget migration rebuilds the old Budgets
+table and associates each legacy limit with the account's dominant currency (USD if empty).
+An old binary without currency-aware budgets is not a supported full rollback target after
+this migration. Such a rollback needs a reviewed compatibility migration or a database
+restore after assessing transactions recorded since the snapshot. Never restore data automatically.
 
 `ops/nginx-finance.conf` records the applied TLS vhost; `finance_nginx.conf` remains a
 portable example. Per-client rate limits use the verified remote address, and nginx

@@ -11,7 +11,7 @@ Fiecare etapă încheiată are commit separat cu identitatea umană folosită î
 | 4. Produs | Insights: prognoză, ritm zilnic, comparație, zile fără cheltuieli; abonamente cu următoarea plată; bugete cu monedă | Funcțiile rulează pe date reale ale contului și au stări goale utile | Încheiat: API insights, simulator, abonamente, filtre avansate, CSV filtrat și copie cheltuială |
 | 5. UX | Design coerent, meniu mobil, grafice responsive, accesibilitate, mod luminos, URL navigation, acțiuni fără dublare | Probe browser desktop/mobil, tastatură, erori fără crash | Încheiat: Chromium desktop / 390px / 320px, mod luminos, dialog accesibil și navigare mobilă |
 | 6. Runtime / lansare | .NET 10 LTS, nginx sigur, publish izolat, backup și rollback | Teste HTTP pe instanță izolată, health public și static assets după deploy | Încheiat: .NET 10.0.15 izolat, release imuabil activ, health local și assets verificate; nginx reîncărcat cu zonă nouă |
-| 7. SEO / CI | Metadate publice, robots/sitemap, fără indexarea API; CI cu teste reale și audit dependențe | Build release, unit + integrare + browser, verificări fără date/secrete în artefacte | Planificat |
+| 7. SEO / CI | Metadate publice, robots/sitemap, fără indexarea API; CI cu teste reale și audit dependențe | Build release, unit + integrare + browser, verificări fără date/secrete în artefacte | Verificat local: metadate/crawl rules, OpenAPI valid, dependențe blocate, CI pregătit; execuția GitHub urmează după push |
 
 ## Backlog după această livrare
 
@@ -28,3 +28,18 @@ Fiecare etapă încheiată are commit separat cu identitatea umană folosită î
 - Landing page publică, onboarding ghidat, tur interactiv și mod demonstrativ izolat de date personale.
 
 Funcțiile de mai sus sunt opțiuni prioritizate pentru iterații ulterioare; nu sunt prezentate ca implementate.
+
+## Livrare verificată
+
+- 98 teste unitare/SQLite și 45 verificări HTTP pe stare temporară.
+- 114 verificări Chromium la 1440, 390 și 320 px, inclusiv scenarii de produs și verificări WCAG automate.
+- Backupul producției a fost restaurat local și verificat fără suprascrierea bazei active.
+- Release .NET 10 LTS cu assets izolate, rollback automat, nginx cu IP verificat și origine API protejată.
+- CI GitHub este configurat în repo; nu este prezentat drept rulat pe GitHub înainte de push.
+
+## Acțiuni operaționale rămase
+
+1. Investigați backupul prezent în istoricul Git; coordonați resetarea parolelor afectate și eventuala rescriere a istoricului în toate clonele. Migrarea de sesiuni a invalidat cookieurile vechi.
+2. Configurați copie criptată off-host și un destinatar pentru alerte/on-call; nu există o adresă/canal autorizat în configurația curentă.
+3. Adăugați o regulă Finance în tunel cu verificarea TLS activă; configurația catch-all este comună mai multor aplicații.
+4. Verificați legal scopul și retenția datelor; auditul tehnic nu confirmă incidente sau conformitate juridică.

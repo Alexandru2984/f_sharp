@@ -7,6 +7,7 @@ const path = require('node:path');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
 const assert = require('node:assert/strict');
+const AxeBuilder = require('@axe-core/playwright').default;
 
 (async () => {
     const root = path.resolve(__dirname, '..');
@@ -36,6 +37,8 @@ const assert = require('node:assert/strict');
                 await page.waitForFunction(name=>app.currentPage===name && document.getElementById('app-content').getAttribute('aria-busy')==='false',name);
                 check(await page.locator('#app-content h1').count()===1,`${name} has one main heading`);
                 check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`${name} fits ${viewport.width}px`);
+                const accessibility = await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
+                check(accessibility.violations.length===0,`${name} accessibility: ${accessibility.violations.map(v=>v.id+': '+v.nodes.map(n=>n.target.join(' ')).join(', ')).join('; ')}`);
             };
             await page.goto(base);
             await page.locator('[data-form="login"]').waitFor();

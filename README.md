@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Alexandru2984/f_sharp/actions/workflows/ci.yml/badge.svg)](https://github.com/Alexandru2984/f_sharp/actions/workflows/ci.yml)
 
-A multi-tenant personal finance API and dashboard written in **F# (.NET 8)** with
+A multi-tenant personal finance API and dashboard written in **F# (.NET 10 LTS)** with
 **Giraffe**, **Dapper** and **SQLite**. It tracks expenses and budgets, and runs a
 rule-based anomaly engine that flags suspicious spending: statistical outliers,
 duplicate charges, subscription price hikes, merchant category switches and
@@ -25,8 +25,10 @@ late-night transactions. The frontend is a dependency-free vanilla JS SPA
   resurrected by later runs. Detection re-runs automatically in the
   background after every data change, and the engine is near-linear:
   a 10,000-expense run takes ~1.5s end to end.
+- **Spending insights** — current-month forecast, daily average, same-period comparison, no-spend days, weekday breakdown and an interactive monthly-target planner. Forecasts use UTC calendar days through today and exclude future entries.
+- **Responsive workspace** — desktop and mobile navigation, light/dark themes, keyboard-accessible dialogs, mobile table cards and browser-tested layouts down to 320 px.
 - **Recurring charge detection** — subscriptions/rent/utilities identified by
-  amount stability across 3+ distinct months.
+  amount stability across 3+ distinct months, separated by currency, with estimated next-payment dates and annualized commitments.
 - **Multi-currency** — money aggregates never mix currencies; every stats
   endpoint takes `?currency=` (defaulting to the most used one) and the UI
   offers a selector when more than one currency exists.
@@ -34,10 +36,10 @@ late-night transactions. The frontend is a dependency-free vanilla JS SPA
   change, anomaly counts.
 - **One-click demo data** — empty accounts can seed a realistic five-month
   dataset that exercises every detection rule.
-- **Budgets** — per-category monthly limits with live progress.
+- **Budgets** — per-category, per-currency monthly limits with live progress; categories can be created before recording expenses.
 - **Expense management** — paginated + filtered listing (search, category,
-  date range), inline editing, CSV import (10k rows / 5 MB cap, transactional)
-  and RFC 4180 CSV export.
+  date range, amount range, currency and sort order), editing and copying entries, CSV import (10k rows / 5 MB cap, transactional)
+  and filtered RFC 4180 CSV export plus a downloadable import template.
 - **Multi-tenant auth** — cookie sessions, BCrypt password hashing, per-IP
   rate limiting on auth endpoints, strict CSP, per-user data isolation
   enforced in every query.
@@ -54,8 +56,9 @@ src/FinanceAnomalyDetector/
   AnomalyEngine.fs # orchestration + resolution memory
   CsvImport.fs     # pure CSV parsing
   Stats.fs         # pure aggregations + storage-backed wrappers
+  Insights.fs      # pure forecasts and recurring commitment summaries
   Program.fs       # Giraffe routes, middleware, config
-tests/             # xUnit suite (58 tests)
+tests/             # xUnit unit and database regression suite
 public/            # vanilla JS SPA
 ```
 
@@ -69,6 +72,8 @@ SQLite for a networked DB would be the moment to revisit that.
 
 ## Running
 
+Requires .NET SDK 10.0.4xx (see `global.json`), Python 3 for verification scripts, and Node 24 for browser checks.
+
 ```bash
 dotnet run --project src/FinanceAnomalyDetector/FinanceAnomalyDetector.fsproj
 # listens on http://localhost:5000
@@ -77,8 +82,20 @@ dotnet run --project src/FinanceAnomalyDetector/FinanceAnomalyDetector.fsproj
 ### Tests
 
 ```bash
-dotnet test
+dotnet restore --locked-mode
+dotnet test -c Release
+python3 scripts/http_smoke.py src/FinanceAnomalyDetector/bin/Release/net10.0/FinanceAnomalyDetector.dll
+npm ci --ignore-scripts
+npm run check
+npx playwright install chromium
+node scripts/browser_smoke.cjs src/FinanceAnomalyDetector/bin/Release/net10.0/FinanceAnomalyDetector.dll
 ```
+
+HTTP/browser checks start their own loopback server with temporary state and fake accounts;
+they never connect to the production DB. Screenshots use demo data only and are ignored in
+`.artifacts/`. The CI workflow uses pinned action commits, locked dependencies, dependency
+audits, OpenAPI validation, WCAG checks and a smoke test of the self-contained publish output.
+The GitHub workflow must run after these commits are pushed; local validation is separate.
 
 ### Docker
 
@@ -113,7 +130,7 @@ Summary:
 |--------|----------|-------------|
 | POST | `/api/register`, `/api/login`, `/api/logout` | cookie auth (rate limited) |
 | GET | `/api/me` | current user |
-| GET | `/api/expenses` | paginated list; `page`, `pageSize`, `category`, `search`, `from`, `to` |
+| GET | `/api/expenses` | paginated list; `page`, `pageSize`, `category`, `search`, `from`, `to`, `currency`, `minAmount`, `maxAmount`, `sort` |
 | POST | `/api/expenses` | create expense |
 | PUT / DELETE | `/api/expenses/{id}` | update / delete (cascades anomalies) |
 | POST | `/api/expenses/import-csv` | bulk import |
@@ -121,43 +138,48 @@ Summary:
 | GET | `/api/anomalies` | open anomalies |
 | POST | `/api/anomalies/run` | run the detection engine |
 | PATCH | `/api/anomalies/{id}/resolve` | dismiss an anomaly |
-| GET | `/api/recurring` | detected recurring charges |
+| GET | `/api/recurring` | currency-aware recurring patterns and next expected payment |
+| GET | `/api/insights` | current-month forecast, daily/weekday totals and active recurring commitments |
 | GET | `/api/currencies` | per-currency counts and totals |
 | GET | `/api/stats`, `/api/categories`, `/api/trends` | dashboard aggregates (`?currency=`) |
 | GET | `/api/reports/monthly?month=yyyy-MM` | monthly report (`?currency=`) |
 | POST | `/api/demo-data` | seed sample data (empty accounts only) |
 | GET / POST | `/api/budgets` | list / upsert budgets |
 | DELETE | `/api/budgets/{category}` | remove a budget |
-| POST | `/api/account/change-password` | change password |
+| POST | `/api/account/change-password` | change password; revoke other sessions |
+| POST | `/api/account/revoke-sessions` | sign out every device |
 | GET | `/health` | liveness probe |
 
 ## Production deployment
 
-The reference deployment runs the published app under systemd behind nginx
-(`finance_nginx.conf`), with `EnvironmentFile` pointing at the `.env`:
+Production runs a dedicated `financeapp` user with systemd hardening and self-contained
+.NET 10 releases in `/opt/finance-anomaly-detector/releases/`. `current` points to the active
+release, including its immutable static assets. State and signing keys live separately in
+`/var/lib/finance-anomaly-detector`; the old `data/finance.db` in the checkout is not live.
 
 ```bash
-dotnet publish src/FinanceAnomalyDetector/FinanceAnomalyDetector.fsproj -c Release -o publish
-sudo systemctl restart finance-anomaly-detector
+DOTNET_BIN=/path/to/dotnet-10 scripts/deploy.sh
 ```
 
-Daily database backups: `scripts/backup_db.sh` takes a consistent snapshot
-via `sqlite3 .backup` (safe under WAL with live writers), gzips it and keeps
-the newest 14 archives — wired to cron at 03:45.
+The script validates the matching publish output in isolation, takes a verified backup,
+activates the release and rolls back the binary/configuration on failed local probes.
+It does not roll back or overwrite customer data. The applied unit/vhost templates are
+in `ops/`; see [operations and recovery](docs/OPERATIONS.md).
 
-Security notes:
-- passwords hashed with BCrypt (min 12 chars); login runs a constant bcrypt
-  even for unknown users so timing doesn't leak account existence
-- sessions via a `__Host-`-prefixed HttpOnly/Secure/SameSite=Strict cookie
-  with an 8-hour sliding expiry; DataProtection keys are app-scoped and stored
-  privately (0700) so co-located services can't forge tickets
-- CSRF defense-in-depth: state-changing `/api` requests must carry a
-  same-origin `Origin`/`Referer` (configurable via `ALLOWED_ORIGINS`)
-- rate limiting keyed on the real client IP (CF-Connecting-IP): 10/min on
-  auth endpoints, 15/min on expensive endpoints, 240/min per user elsewhere
-- background anomaly detection is coalesced per user (no unbounded fan-out)
-- strict `Content-Security-Policy` (`script-src 'self'`, `object-src 'none'`,
-  `base-uri 'none'`), CSV export neutralizes spreadsheet formula injection,
-  request bodies capped at 6 MB, forwarded-header handling behind nginx
-- no default credentials are shipped; the SQLite database and backups are
-  chmod 600 in a 700 directory
+Daily verified snapshots use `finance-backup.timer`; private archives in
+`/var/backups/finance-anomaly-detector`, retention 14. The backup validates SQLite integrity
+and foreign keys, refuses a missing source and publishes archives atomically.
+
+Security controls include exact-origin CSRF checks, revocable cookie session versions,
+BCrypt with bounded inputs, tenant-scoped SQL, no-store API responses, CSP, CSV formula
+neutralization, body/upload limits, rate limits using verified proxy addresses, dedicated
+OS identity and root-owned release files. New passwords require 12 characters and may not
+exceed 72 UTF-8 bytes. Existing bounded legacy passwords can still sign in.
+
+The [audit](docs/AUDIT-2026-11-14.md) documents findings, evidence and limitations.
+The [delivery plan and backlog](docs/PLAN.md) separates shipped work from future ideas.
+Remaining operational work includes encrypted off-host backups, an alert destination/on-call,
+a dedicated verified TLS ingress in the shared Cloudflare Tunnel, and incident handling for
+the historical database backup previously committed to Git. Deleting that file from the
+current tree does not remove it from history or clones. Password resets/history rewriting
+require operator coordination. This repo does not claim a completed external penetration test.

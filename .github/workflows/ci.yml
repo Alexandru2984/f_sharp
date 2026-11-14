@@ -5,31 +5,63 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build-and-test:
+  verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+      DOTNET_NOLOGO: 1
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup .NET 8
-        uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          dotnet-version: 8.0.x
-
-      - name: Restore
-        run: dotnet restore FinanceAnomalyDetector.sln
-
-      - name: Build
-        run: dotnet build FinanceAnomalyDetector.sln --no-restore -c Release
-
-      - name: Test
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: Restore locked dependencies and audit all NuGet packages
+        run: dotnet restore FinanceAnomalyDetector.sln --locked-mode
+      - name: Build Release with warnings as errors
+        run: dotnet build FinanceAnomalyDetector.sln --no-restore -c Release --warnaserror
+      - name: Unit and storage regression tests
         run: dotnet test FinanceAnomalyDetector.sln --no-build -c Release --logger "trx;LogFileName=results.trx"
-
-      - name: Upload test results
+      - name: HTTP security and tenant isolation
+        run: python3 scripts/http_smoke.py src/FinanceAnomalyDetector/bin/Release/net10.0/FinanceAnomalyDetector.dll
+      - name: Install locked development tools
+        run: npm ci --ignore-scripts
+      - name: JavaScript, OpenAPI and public metadata
+        run: npm run check
+      - name: Audit development dependencies
+        run: npm audit --audit-level=low
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Desktop, mobile, accessibility and product flows
+        run: node scripts/browser_smoke.cjs src/FinanceAnomalyDetector/bin/Release/net10.0/FinanceAnomalyDetector.dll
+      - name: Publish self-contained deployment artifact
+        run: dotnet publish src/FinanceAnomalyDetector/FinanceAnomalyDetector.fsproj -c Release -r linux-x64 --self-contained true -o .artifacts/publish --nologo
+      - name: Verify the published binary
+        run: python3 scripts/http_smoke.py .artifacts/publish/FinanceAnomalyDetector.dll
+      - name: Upload disposable test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-results
-          path: '**/TestResults/*.trx'
+          name: verification-results
+          path: |
+            **/TestResults/*.trx
+            .artifacts/dashboard-*.png
+            .artifacts/viewport-*.png
+          retention-days: 7
           if-no-files-found: ignore

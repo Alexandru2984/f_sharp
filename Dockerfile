@@ -3,7 +3,8 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
 COPY src/FinanceAnomalyDetector/FinanceAnomalyDetector.fsproj src/FinanceAnomalyDetector/
-COPY global.json ./
+COPY global.json Directory.Build.props ./
+COPY src/FinanceAnomalyDetector/packages.lock.json src/FinanceAnomalyDetector/
 RUN dotnet restore src/FinanceAnomalyDetector/FinanceAnomalyDetector.fsproj
 
 COPY src/ src/
@@ -20,7 +21,7 @@ ENV ASPNETCORE_URLS=http://0.0.0.0:8080 \
     DB_PATH=/data/finance.db \
     PUBLIC_DIR=/app/public
 
-RUN mkdir -p /data && chown app:app /data
+RUN mkdir -p /data && chown app:app /data && chmod 700 /data
 USER app
 
 VOLUME /data

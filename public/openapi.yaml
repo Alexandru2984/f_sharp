@@ -1,21 +1,22 @@
-openapi: "3.0.3"
+openapi: 3.0.3
 info:
   title: Finance Anomaly Detector API
-  description: >
-    Multi-tenant expense tracking with rule-based anomaly detection.
-    Authentication uses HttpOnly session cookies; all /api routes except
-    register/login require a session. Data-changing endpoints re-run
-    anomaly detection automatically in the background.
-  version: "2.0"
+  description: "Multi-tenant expense tracking with rule-based anomaly detection. Authentication uses HttpOnly session\
+    \ cookies; all /api routes except register/login require a session. Data-changing endpoints re-run anomaly detection\
+    \ automatically in the background.\n State-changing requests require a matching full Origin (scheme, host and\
+    \ port) or Referer fallback when Origin is absent. All API responses are no-store. Invalid sessions return 401,\
+    \ rejected origins 403, and throttled requests 429."
+  version: '3.0'
 servers:
-  - url: https://f.micutu.com
+- url: https://f.micutu.com
 paths:
   /health:
     get:
       summary: Liveness probe
       security: []
       responses:
-        "200": { description: OK }
+        '200':
+          description: OK
   /api/register:
     post:
       summary: Create an account and sign in
@@ -23,11 +24,16 @@ paths:
       requestBody:
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/Credentials" }
+            schema:
+              $ref: '#/components/schemas/Credentials'
+        required: true
       responses:
-        "200": { description: Signed in }
-        "400": { description: Validation errors or username taken }
-        "429": { description: Rate limited (10/min per IP) }
+        '200':
+          description: Signed in
+        '400':
+          description: Validation errors or username taken
+        '429':
+          description: Rate limited (10/min per IP)
   /api/login:
     post:
       summary: Sign in
@@ -35,21 +41,29 @@ paths:
       requestBody:
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/Credentials" }
+            schema:
+              $ref: '#/components/schemas/LoginCredentials'
+        required: true
       responses:
-        "200": { description: Signed in }
-        "401": { description: Invalid credentials }
-        "429": { description: Rate limited (10/min per IP) }
+        '200':
+          description: Signed in
+        '401':
+          description: Invalid credentials
+        '429':
+          description: Rate limited (10/min per IP)
   /api/logout:
     post:
       summary: Sign out
       responses:
-        "200": { description: Signed out }
+        '200':
+          description: Signed out
+      security: []
   /api/me:
     get:
       summary: Current user
       responses:
-        "200": { description: "{ username }" }
+        '200':
+          description: '{ username }'
   /api/account/change-password:
     post:
       summary: Change password (verifies the current one)
@@ -59,49 +73,136 @@ paths:
             schema:
               type: object
               properties:
-                oldPassword: { type: string }
-                newPassword: { type: string, minLength: 8, maxLength: 128 }
+                oldPassword:
+                  type: string
+                newPassword:
+                  type: string
+                  minLength: 12
+                  maxLength: 72
+                  description: Maximum 72 UTF-8 bytes
+        required: true
       responses:
-        "200": { description: Changed }
-        "400": { description: Wrong current password or weak new one }
+        '200':
+          description: Other sessions revoked; current session renewed
+        '400':
+          description: Wrong current password or weak new one
   /api/expenses:
     get:
       summary: Paginated expense listing
       parameters:
-        - { name: page, in: query, schema: { type: integer, default: 1 } }
-        - { name: pageSize, in: query, schema: { type: integer, default: 50, maximum: 200 } }
-        - { name: category, in: query, schema: { type: string } }
-        - { name: search, in: query, description: Merchant/description substring, schema: { type: string } }
-        - { name: from, in: query, schema: { type: string, format: date } }
-        - { name: to, in: query, description: Inclusive when a bare date, schema: { type: string, format: date } }
+      - name: page
+        in: query
+        schema:
+          type: integer
+          default: 1
+      - name: pageSize
+        in: query
+        schema:
+          type: integer
+          default: 50
+          maximum: 200
+      - &id001
+        name: category
+        in: query
+        schema:
+          type: string
+      - &id002
+        name: search
+        in: query
+        description: Merchant/description substring
+        schema:
+          type: string
+      - &id003
+        name: from
+        in: query
+        schema:
+          type: string
+          format: date
+      - &id004
+        name: to
+        in: query
+        description: Inclusive when a bare date
+        schema:
+          type: string
+          format: date
+      - &id005
+        name: currency
+        in: query
+        schema:
+          type: string
+          pattern: ^[A-Za-z]{3}$
+      - &id006
+        name: minAmount
+        in: query
+        schema:
+          type: number
+          minimum: 0
+      - &id007
+        name: maxAmount
+        in: query
+        schema:
+          type: number
+          maximum: 100000000
+      - &id008
+        name: sort
+        in: query
+        schema:
+          type: string
+          enum:
+          - newest
+          - oldest
+          - amount-desc
+          - amount-asc
+          default: newest
       responses:
-        "200": { description: "{ items, total, page, pageSize }" }
+        '200':
+          description: '{ items, total, page, pageSize }'
     post:
       summary: Create an expense (triggers background detection)
       requestBody:
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/ExpenseInput" }
+            schema:
+              $ref: '#/components/schemas/ExpenseInput'
+        required: true
       responses:
-        "200": { description: Created expense }
-        "400": { description: Validation errors }
+        '200':
+          description: Created expense
+        '400':
+          description: Validation errors
   /api/expenses/{id}:
     put:
       summary: Update an owned expense (triggers background detection)
-      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
       requestBody:
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/ExpenseInput" }
+            schema:
+              $ref: '#/components/schemas/ExpenseInput'
+        required: true
       responses:
-        "200": { description: Updated expense }
-        "404": { description: Not found / not owned }
+        '200':
+          description: Updated expense
+        '404':
+          description: Not found / not owned
     delete:
       summary: Delete an owned expense and its anomalies
-      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
       responses:
-        "200": { description: Deleted }
-        "404": { description: Not found / not owned }
+        '200':
+          description: Deleted
+        '404':
+          description: Not found / not owned
   /api/expenses/import-csv:
     post:
       summary: Bulk import (multipart file; 5 MB / 10k rows max)
@@ -111,75 +212,118 @@ paths:
             schema:
               type: object
               properties:
-                file: { type: string, format: binary }
+                file:
+                  type: string
+                  format: binary
+        required: true
       responses:
-        "200": { description: "{ importedRows, skippedRows, validationErrors }" }
-        "400": { description: Missing/oversized/unparseable file }
+        '200':
+          description: '{ importedRows, skippedRows, validationErrors }'
+        '400':
+          description: Missing/oversized/unparseable file
   /api/expenses/export:
     get:
-      summary: Download all expenses as CSV
+      summary: Download filtered, sorted expenses as safe CSV
       responses:
-        "200": { description: RFC 4180 CSV attachment }
+        '200':
+          description: RFC 4180 CSV attachment
+      parameters:
+      - *id001
+      - *id002
+      - *id003
+      - *id004
+      - *id005
+      - *id006
+      - *id007
+      - *id008
   /api/anomalies:
     get:
-      summary: Open anomalies, newest first
+      summary: Latest 100 open anomalies; aggregate counts include all findings
       responses:
-        "200": { description: Anomaly array with ruleCode/score/severity }
+        '200':
+          description: Anomaly array with ruleCode/score/severity
   /api/anomalies/run:
     post:
       summary: Run detection synchronously
       responses:
-        "200": { description: "{ detected, message }" }
+        '200':
+          description: '{ detected, message }'
   /api/anomalies/{id}/resolve:
     patch:
       summary: Dismiss an anomaly permanently (survives re-runs)
-      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
       responses:
-        "200": { description: Resolved }
-        "404": { description: Not found }
+        '200':
+          description: Resolved
+        '404':
+          description: Not found
   /api/recurring:
     get:
       summary: Detected recurring charges (3+ stable months)
       responses:
-        "200": { description: Recurring charge array }
+        '200':
+          description: Recurring patterns grouped by merchant and currency, including nextExpectedDate (monthly
+            estimate)
+      parameters:
+      - $ref: '#/components/parameters/Currency'
   /api/currencies:
     get:
       summary: Per-currency transaction counts and totals
       responses:
-        "200": { description: "[{ currency, count, total }]" }
+        '200':
+          description: '[{ currency, count, total }]'
   /api/stats:
     get:
       summary: Dashboard headline stats
-      parameters: [{ $ref: "#/components/parameters/Currency" }]
+      parameters:
+      - $ref: '#/components/parameters/Currency'
       responses:
-        "200": { description: Stats for the selected currency }
+        '200':
+          description: Stats for the selected currency
   /api/categories:
     get:
       summary: Per-category totals
-      parameters: [{ $ref: "#/components/parameters/Currency" }]
+      parameters:
+      - $ref: '#/components/parameters/Currency'
       responses:
-        "200": { description: Category totals }
+        '200':
+          description: Category totals
   /api/trends:
     get:
       summary: Monthly spending series
-      parameters: [{ $ref: "#/components/parameters/Currency" }]
+      parameters:
+      - $ref: '#/components/parameters/Currency'
       responses:
-        "200": { description: Month/total series }
+        '200':
+          description: Month/total series
   /api/reports/monthly:
     get:
       summary: Detailed monthly report
       parameters:
-        - { name: month, in: query, description: "yyyy-MM, default current", schema: { type: string } }
-        - { $ref: "#/components/parameters/Currency" }
+      - name: month
+        in: query
+        description: yyyy-MM, default current
+        schema:
+          type: string
+      - $ref: '#/components/parameters/Currency'
       responses:
-        "200": { description: Totals, shares, top merchants, MoM change }
-        "400": { description: Bad month format }
+        '200':
+          description: Totals, category shares, top merchants and month-over-month change
+        '400':
+          description: Bad month format
   /api/budgets:
     get:
       summary: Budget status for the current month
-      parameters: [{ $ref: "#/components/parameters/Currency" }]
+      parameters:
+      - $ref: '#/components/parameters/Currency'
       responses:
-        "200": { description: "[{ category, limit, spent, percentage }]" }
+        '200':
+          description: '[{ category, currency, limit, spent, percentage }]'
     post:
       summary: Upsert a category budget
       requestBody:
@@ -188,46 +332,139 @@ paths:
             schema:
               type: object
               properties:
-                category: { type: string }
-                limitAmount: { type: number }
+                category:
+                  type: string
+                limitAmount:
+                  type: number
+                currency:
+                  type: string
+                  pattern: ^[A-Za-z]{3}$
+              required:
+              - category
+              - currency
+              - limitAmount
+        required: true
       responses:
-        "200": { description: Saved }
-        "400": { description: Validation error }
+        '200':
+          description: Saved
+        '400':
+          description: Validation error
   /api/budgets/{category}:
     delete:
       summary: Remove a category budget
-      parameters: [{ name: category, in: path, required: true, schema: { type: string } }]
+      parameters:
+      - name: category
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: currency
+        in: query
+        schema:
+          type: string
+          default: USD
+        description: Budget currency; provide explicitly for non-USD budgets
       responses:
-        "200": { description: Removed }
-        "404": { description: No such budget }
+        '200':
+          description: Removed
+        '404':
+          description: No such budget
   /api/demo-data:
     post:
       summary: Seed a five-month sample dataset (empty accounts only)
       responses:
-        "200": { description: "{ expenses, budgets, anomalies }" }
-        "409": { description: Account already has data }
+        '200':
+          description: '{ expenses, budgets, anomalies }'
+        '409':
+          description: Account already has data
+  /api/account/revoke-sessions:
+    post:
+      summary: Revoke every session, including the current one
+      responses:
+        '200':
+          description: Signed out on all devices
+  /api/insights:
+    get:
+      summary: Current-month forecast, daily and weekday spending, no-spend days and recently active recurring charges
+      description: UTC calendar days through today; future-dated entries excluded. Projection = spending / elapsed
+        days * days in month. Estimates do not predict actual future transactions.
+      parameters:
+      - $ref: '#/components/parameters/Currency'
+      responses:
+        '200':
+          description: SpendingInsights; changePercent and largestExpense may be null
 components:
   parameters:
     Currency:
       name: currency
       in: query
       description: Currency code; defaults to the user's most used one
-      schema: { type: string }
+      schema:
+        type: string
   schemas:
     Credentials:
       type: object
       properties:
-        username: { type: string, description: "3-50 chars: letters, digits, . _ -" }
-        password: { type: string, minLength: 8, maxLength: 128 }
+        username:
+          type: string
+          description: '3-50 chars: letters, digits, . _ -'
+        password:
+          type: string
+          minLength: 12
+          maxLength: 72
+          description: 'New passwords: at most 72 UTF-8 bytes. Login also accepts bounded legacy passwords.'
+      required:
+      - username
+      - password
     ExpenseInput:
       type: object
-      required: [amount, currency, category, merchant, date]
+      required:
+      - amount
+      - currency
+      - category
+      - merchant
+      - date
       properties:
-        amount: { type: number, exclusiveMinimum: 0 }
-        currency: { type: string, maxLength: 10 }
-        category: { type: string, maxLength: 100 }
-        merchant: { type: string, maxLength: 200 }
-        description: { type: string }
-        date: { type: string, format: date-time }
+        amount:
+          type: number
+          exclusiveMinimum: true
+          minimum: 0
+          maximum: 100000000
+          exclusiveMaximum: true
+        currency:
+          type: string
+          pattern: ^[A-Za-z]{3}$
+          description: Normalized to uppercase
+        category:
+          type: string
+          maxLength: 100
+        merchant:
+          type: string
+          maxLength: 200
+        description:
+          type: string
+          maxLength: 500
+        date:
+          type: string
+          format: date-time
+    LoginCredentials:
+      type: object
+      properties:
+        username:
+          type: string
+          description: '3-50 chars: letters, digits, . _ -'
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Legacy login passwords are bounded before BCrypt verification
+      required:
+      - username
+      - password
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: __Host-FinanceAuth
 security:
-  - cookieAuth: []
+- cookieAuth: []

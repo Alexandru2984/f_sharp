@@ -1,0 +1,13 @@
+{
+  "name": "finance-anomaly-detector-checks",
+  "private": true,
+  "scripts": {
+    "check": "node --check public/app.js && node --check public/product.js && node --check public/ui.js && node --check scripts/browser_smoke.cjs && node scripts/check_public.cjs",
+    "test:browser": "node scripts/browser_smoke.cjs"
+  },
+  "devDependencies": {
+    "@apidevtools/swagger-parser": "13.1.0",
+    "@axe-core/playwright": "4.14.0",
+    "playwright": "1.64.1"
+  }
+}
