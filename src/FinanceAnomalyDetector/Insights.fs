@@ -15,6 +15,12 @@ module Insights =
         SpentToDate : decimal
         DailyAverage : decimal
         ProjectedTotal : decimal
+        BaselineProjectedTotal : decimal
+        PlannedRemainingThisMonth : decimal
+        PlannedMonthlyEquivalent : decimal
+        ExpectedMinimumMonthTotal : decimal
+        PlanningAlertCount : int
+        PlanningState : string
         PreviousSamePeriod : decimal
         ChangePercent : decimal option
         NoSpendingDays : int
@@ -48,6 +54,9 @@ module Insights =
           DaysElapsed = now.Day; DaysInMonth = days; DaysRemaining = days - now.Day
           SpentToDate = spent; DailyAverage = Math.Round(spent / decimal now.Day, 2)
           ProjectedTotal = Math.Round(spent / decimal now.Day * decimal days, 2)
+          BaselineProjectedTotal = Math.Round(spent / decimal now.Day * decimal days, 2)
+          PlannedRemainingThisMonth = 0m; PlannedMonthlyEquivalent = 0m
+          ExpectedMinimumMonthTotal = spent; PlanningAlertCount = 0; PlanningState = "disconnected"
           PreviousSamePeriod = previous
           ChangePercent = if previous = 0m then None else Some (Math.Round((spent - previous) / previous * 100m, 1))
           NoSpendingDays = now.Day - dailyAmounts.Count
@@ -63,5 +72,13 @@ module Insights =
 
     let get userId currencyOpt =
         let expenses = Storage.getAllExpenses userId
-        let currency = currencyOpt |> Option.defaultValue (Stats.dominantCurrency expenses)
-        compute DateTime.UtcNow currency expenses
+        let planning = CSharpIntegration.view userId currencyOpt
+        let currency = planning.Summary.Currency
+        let result = compute DateTime.UtcNow currency expenses
+        let floor = result.SpentToDate + planning.Summary.RemainingThisMonth
+        { result with PlannedRemainingThisMonth=planning.Summary.RemainingThisMonth
+                      PlannedMonthlyEquivalent=planning.Summary.MonthlyEquivalent
+                      ExpectedMinimumMonthTotal=floor
+                      ProjectedTotal=max result.ProjectedTotal floor
+                      PlanningAlertCount=planning.Summary.Alerts.Length
+                      PlanningState=planning.Connection.State }

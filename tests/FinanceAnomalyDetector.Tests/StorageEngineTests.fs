@@ -231,3 +231,35 @@ let ``reports count all alerts beyond the API display cap`` () =
     Assert.Equal(100,(Storage.getAnomalies userId).Length)
     Assert.Equal(120,(Stats.getDashboardStats userId None).AnomalyCount)
     Assert.Equal(120,(Stats.getMonthlyReport userId "2026-06" None).AnomalyCount)
+
+[<Fact>]
+let ``CSharp snapshots are tenant isolated encrypted and never create expenses`` () =
+    let alice = freshUser ()
+    let bob = freshUser ()
+    let now = DateTime.UtcNow
+    let source : PlannedSubscription = { SourceId=Guid.NewGuid().ToString("D"); Name="Cloud plan"; Cost=120m; Currency="EUR"; BillingPeriod="Yearly"; NextBillingDate=now.Date.AddDays(1.0); Category="Services"; IsActive=true; UpdatedAt=now }
+    let snapshot : CSharpSnapshot = { SchemaVersion=1; GeneratedAt=now; TokenExpiresAt=now.AddDays(30.0); Subscriptions=[source] }
+    let provider = Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider()
+    let protector = (provider :> Microsoft.AspNetCore.DataProtection.IDataProtectionProvider).CreateProtector("Finance.CSharpConnector.v1")
+    let raw = "fin_"+String.replicate 43 "a"
+    let cipher = Microsoft.AspNetCore.DataProtection.DataProtectionCommonExtensions.Protect(protector,raw)
+    Storage.saveCSharpSnapshot alice cipher snapshot now
+    Assert.NotEqual<string>(raw,(Storage.getCSharpConnection alice).Value.TokenCiphertext)
+    Assert.Equal(raw,Microsoft.AspNetCore.DataProtection.DataProtectionCommonExtensions.Unprotect(protector,(Storage.getCSharpConnection alice).Value.TokenCiphertext))
+    Assert.Single(Storage.getPlannedSubscriptions alice) |> ignore
+    Assert.Empty(Storage.getPlannedSubscriptions bob)
+    Assert.Empty(Storage.getAllExpenses alice)
+    Assert.True((Storage.getCSharpConnection bob).IsNone)
+    Storage.saveCSharpSnapshot alice cipher { snapshot with Subscriptions=[{ source with Cost=150m }] } now
+    Assert.Single(Storage.getIntegrationPriceAlerts alice) |> ignore
+    Assert.Empty(Storage.getIntegrationPriceAlerts bob)
+    Storage.markCSharpSyncFailure alice "token-rejected" now
+    Assert.Equal(150m,(Assert.Single(Storage.getPlannedSubscriptions alice)).Cost)
+    Assert.Equal("token-rejected",(Storage.getCSharpConnection alice).Value.Status)
+    Assert.False(Storage.dismissIntegrationPriceAlert bob source.SourceId)
+    Storage.saveCSharpSnapshot alice cipher { snapshot with Subscriptions=[{ source with Cost=100m }] } now
+    Assert.Empty(Storage.getIntegrationPriceAlerts alice) // a decrease clears a no-longer-current increase
+    Storage.disconnectCSharp alice
+    Assert.Empty(Storage.getPlannedSubscriptions alice)
+    Assert.Empty(Storage.getIntegrationPriceAlerts alice)
+    Assert.True((Storage.getCSharpConnection alice).IsNone)

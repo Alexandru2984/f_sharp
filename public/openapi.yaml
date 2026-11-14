@@ -386,13 +386,88 @@ paths:
   /api/insights:
     get:
       summary: Current-month forecast, daily and weekday spending, no-spend days and recently active recurring charges
-      description: UTC calendar days through today; future-dated entries excluded. Projection = spending / elapsed
-        days * days in month. Estimates do not predict actual future transactions.
+      description: UTC calendar days through today. Daily-pace estimate = spending / elapsed days * days in month.
+        Month-end estimate uses max(daily pace, spent to date + remaining imported payments), avoiding blind addition
+        of overlapping projections. Imported subscriptions never become recorded expenses automatically.
       parameters:
       - $ref: '#/components/parameters/Currency'
       responses:
         '200':
           description: SpendingInsights; changePercent and largestExpense may be null
+  /api/integrations/csharp:
+    get:
+      summary: Connection metadata, planned subscription snapshot, forecasts and separate planning alerts
+      parameters:
+      - $ref: '#/components/parameters/Currency'
+      responses:
+        '200':
+          description: ConnectorView; encrypted credentials are never returned
+    delete:
+      summary: Disconnect and delete the local token copy, imported plans and planning alerts
+      description: Actual expenses remain. Revoke the personal token in C# to invalidate other copies.
+      responses:
+        '200':
+          description: Disconnected
+  /api/integrations/csharp/connect:
+    post:
+      summary: Connect with a personal read-only C# Finance token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - token
+              properties:
+                token:
+                  type: string
+                  pattern: ^fin_[A-Za-z0-9_-]{43}$
+                  minLength: 47
+                  maxLength: 47
+                  writeOnly: true
+      responses:
+        '200':
+          description: Connected; validated snapshot stored atomically
+        '400':
+          description: Invalid token format
+        '424':
+          description: C# rejected or revoked the token; the F# session remains valid
+        '502':
+          description: Invalid or unreachable upstream; previous snapshot preserved
+        '503':
+          description: Connector is disabled
+  /api/integrations/csharp/sync:
+    post:
+      summary: Refresh the linked account snapshot using the encrypted saved token
+      responses:
+        '200':
+          description: Snapshot updated
+        '409':
+          description: Synchronization already running
+        '429':
+          description: 30-second cooldown or rate limit
+        '424':
+          description: C# token rejected; previous data retained with visible status
+        '502':
+          description: Invalid/unavailable upstream
+        '504':
+          description: Upstream timeout
+  /api/integrations/csharp/alerts/{sourceId}:
+    delete:
+      summary: Dismiss an owned imported subscription price-increase alert
+      parameters:
+      - name: sourceId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Dismissed
+        '404':
+          description: No such alert for this user
 components:
   parameters:
     Currency:

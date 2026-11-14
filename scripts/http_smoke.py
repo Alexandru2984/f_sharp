@@ -24,7 +24,7 @@ def main():
         env = dict(os.environ, DB_PATH=f'{temp}/test.db', KEYS_DIR=f'{temp}/keys',
                    PUBLIC_DIR=str(ROOT/'public'), ALLOWED_ORIGINS=origin,
                    ASPNETCORE_URLS=origin, ADMIN_USERNAME='', ADMIN_PASSWORD='',
-                   ASPNETCORE_ENVIRONMENT='Production')
+                   ASPNETCORE_ENVIRONMENT='Production', CSHARP_INTEGRATION_ENABLED='false')
         log = open(f'{temp}/server.log', 'w+')
         proc = subprocess.Popen([os.environ.get('DOTNET_BIN', 'dotnet'), str(binary)], cwd=temp, env=env, stdout=log, stderr=log)
         checks = 0
@@ -68,6 +68,11 @@ def main():
             for attr in ('secure', 'httponly', 'samesite=strict', 'path=/'):
                 assert attr in h['Set-Cookie'].lower()
             request('/api/me', cookie=cookie)
+            integration,_ = request('/api/integrations/csharp',cookie=cookie)
+            assert not integration['connection']['connected'] and integration['subscriptions']==[]
+            assert 'tokenCiphertext' not in json.dumps(integration)
+            request('/api/integrations/csharp/connect','POST',{'token':'fin_'+'a'*43},cookie,expected=503)
+            request('/api/integrations/csharp','DELETE',cookie=cookie)
             _, h = request('/api/login', 'POST', {'username':'alice','password':'a-strong-password'})
             second_cookie = h['Set-Cookie'].split(';')[0]
             _, h = request('/api/register', 'POST', {'username':'bob','password':'another-strong-password'})

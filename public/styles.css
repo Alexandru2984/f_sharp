@@ -207,3 +207,16 @@ summary { cursor:pointer; padding:12px 0; color:var(--primary-color); font-size:
     .responsive-table .btn { justify-self:start; }
     .skip-link:not(:focus) { clip-path:inset(50%); width:1px; height:1px; padding:0; overflow:hidden; }
 }
+.planning-notice { margin-block:0 24px; }
+.planning-notice .flex-between { margin-bottom:12px; }
+.planning-alert { display:flex; gap:10px; align-items:flex-start; flex-wrap:wrap; font-size:13px; }
+.integration-connection { margin-bottom:24px; }
+.integration-form { max-width:600px; margin-block:20px; }
+.integration-steps { padding-left:22px; color:var(--text-secondary); font-size:13px; display:grid; gap:10px; margin-block:12px; }
+.integration-alert { padding-block:18px; border-bottom:1px solid var(--border-color); }
+.integration-alert:last-child { border-bottom:0; }
+.integration-alert p { margin-block:10px; }
+.integration-alert .badge { white-space:normal; }
+@media(max-width:720px) { .integration-connection .section-actions .btn { white-space:normal; } }
+.connect-plans-action { max-width:100%; white-space:normal; }
+.planning-alert,.integration-alert { overflow-wrap:anywhere; }

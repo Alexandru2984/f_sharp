@@ -14,6 +14,7 @@
     <Compile Include="CsvImportTests.fs" />
     <Compile Include="StatsTests.fs" />
     <Compile Include="InsightsTests.fs" />
+    <Compile Include="CSharpIntegrationTests.fs" />
     <Compile Include="DemoDataTests.fs" />
     <Compile Include="StorageEngineTests.fs" />
   </ItemGroup>

@@ -90,3 +90,48 @@ type ChangePasswordRequest = {
     OldPassword : string
     NewPassword : string
 }
+[<CLIMutable>]
+type PlannedSubscription = {
+    SourceId : string
+    Name : string
+    [<System.Text.Json.Serialization.JsonRequired>]
+    Cost : decimal
+    Currency : string
+    BillingPeriod : string
+    NextBillingDate : DateTime
+    Category : string
+    [<System.Text.Json.Serialization.JsonRequired>]
+    IsActive : bool
+    UpdatedAt : DateTime
+}
+
+[<CLIMutable>]
+type CSharpSnapshot = {
+    SchemaVersion : int
+    GeneratedAt : DateTime
+    TokenExpiresAt : DateTime
+    Subscriptions : PlannedSubscription list
+}
+
+[<CLIMutable>]
+type CSharpConnection = {
+    UserId : int
+    TokenCiphertext : string
+    LastSyncedAt : DateTime
+    LastAttemptAt : DateTime
+    TokenExpiresAt : DateTime
+    Status : string
+}
+
+[<CLIMutable>]
+type IntegrationPriceAlert = {
+    SourceId : string
+    Name : string
+    OldCost : decimal
+    NewCost : decimal
+    Currency : string
+    DetectedAt : DateTime
+}
+
+[<CLIMutable>]
+type ConnectCSharpRequest = { Token : string }

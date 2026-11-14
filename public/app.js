@@ -31,6 +31,7 @@ const app = {
         reportMonth: new Date().toISOString().slice(0, 7),
         filters: { search: '', category: '', from: '', to: '', currency: '', minAmount: '', maxAmount: '', sort: 'newest' },
         insights: null,
+        integrationView: null,
         anomalySeverity: '',
         isRegistering: false,
         username: null
@@ -111,7 +112,7 @@ const app = {
             const me = await this.fetchAPI('/api/me');
             this.state.username = me.username;
             const target = location.hash.slice(1);
-            this.showPage(['dashboard','expenses','import','reports','budgets','insights','subscriptions','account'].includes(target) ? target : 'dashboard');
+            this.showPage(['dashboard','expenses','import','reports','budgets','insights','subscriptions','integrations','account'].includes(target) ? target : 'dashboard');
         } catch {
             this.showPage('login');
         }
@@ -119,7 +120,7 @@ const app = {
 
     async showPage(page) {
         const content = document.getElementById('app-content');
-        if (!['dashboard','expenses','import','reports','budgets','insights','subscriptions','account','login'].includes(page)) page = 'dashboard';
+        if (!['dashboard','expenses','import','reports','budgets','insights','subscriptions','integrations','account','login'].includes(page)) page = 'dashboard';
         this.pageAbort?.abort();
         this.pageAbort = new AbortController();
         const navigationId = this.navigationId = (this.navigationId || 0) + 1;
@@ -135,7 +136,7 @@ const app = {
         this.setActiveNav(page);
         const titles = {
             dashboard: 'Dashboard', expenses: 'Expenses', import: 'Add Data',
-            budgets: 'Budgets', reports: 'Reports', insights: 'Insights', subscriptions: 'Subscriptions', account: 'Account', login: 'Sign In'
+            budgets: 'Budgets', reports: 'Reports', insights: 'Insights', subscriptions: 'Subscriptions', integrations: 'Integrations', account: 'Account', login: 'Sign In'
         };
         document.title = `${titles[page] || 'App'} · Finance Anomaly Detector`;
 
@@ -167,6 +168,11 @@ const app = {
                 await this.loadReport();
                 if (navigationId !== this.navigationId) return;
                 this.renderReportsPage(content);
+            } else if (page === 'integrations') {
+                const [integrationView, currencies] = await Promise.all([this.fetchAPI('/api/integrations/csharp' + this.currencyQS()),this.fetchAPI('/api/currencies')]);
+                if (navigationId !== this.navigationId) return;
+                Object.assign(this.state,{ integrationView, currencies });
+                this.renderIntegrationsPage(content);
             } else if (page === 'account') {
                 this.renderAccountPage(content);
             } else if (page === 'login') {
@@ -191,16 +197,17 @@ const app = {
 
     async loadDashboardData() {
         const cur = this.currencyQS();
-        const [stats, anomalies, expensePage, categories, trends, budgets, currencies] = await Promise.all([
+        const [stats, anomalies, expensePage, categories, trends, budgets, currencies, integrationView] = await Promise.all([
             this.fetchAPI('/api/stats' + cur),
             this.fetchAPI('/api/anomalies'),
             this.fetchAPI('/api/expenses?page=1&pageSize=10'),
             this.fetchAPI('/api/categories' + cur),
             this.fetchAPI('/api/trends' + cur),
             this.fetchAPI('/api/budgets' + cur),
-            this.fetchAPI('/api/currencies')
+            this.fetchAPI('/api/currencies'),
+            this.fetchAPI('/api/integrations/csharp' + cur)
         ]);
-        Object.assign(this.state, { stats, anomalies, expensePage, categories, trends, budgets, currencies });
+        Object.assign(this.state, { stats, anomalies, expensePage, categories, trends, budgets, currencies, integrationView });
     },
 
     async loadExpenses() {
@@ -481,6 +488,7 @@ const app = {
             </div>
 
             ${budgetBanner}
+            ${this.renderPlanningNotice ? this.renderPlanningNotice() : ''}
 
             <div class="grid-3">
                 <div class="card"><h3>Total Expenses</h3><div class="value">${fmtMoney(stats.totalExpenses)} <span class="unit">${escapeHTML(stats.currency)}</span></div></div>
@@ -812,6 +820,7 @@ const app = {
     renderAccountPage(el) {
         el.innerHTML = `
             <h1>Account &amp; security</h1>
+            <div class="card" style="margin-top:2rem; max-width:500px;"><h3>Connected subscriptions</h3><p>Bring planned subscriptions from C# Expense Tracker into your forecasts and alerts.</p><button class="btn" data-page="integrations">Manage integrations</button></div>
             <div class="card" style="margin-top:2rem; max-width:500px;"><h3>Sessions</h3><p>Changing your password signs out your other devices. You can also revoke every active session immediately.</p><button class="btn btn-danger" data-action="revoke-sessions">Sign out all devices</button></div>
             <div class="card" style="margin-top:2rem; max-width:500px;">
                 <h3 style="margin-bottom:1rem;">Signed in as</h3>
@@ -887,6 +896,9 @@ document.addEventListener('click', async e => {
         case 'period-year': app.applyPeriod('year'); break;
         case 'toggle-theme': app.toggleTheme(); break;
         case 'toggle-menu': app.toggleMenu(); break;
+        case 'csharp-sync': app.syncCSharp(); break;
+        case 'csharp-disconnect': app.disconnectCSharp(); break;
+        case 'csharp-dismiss-price': app.dismissCSharpPrice(actionEl.dataset.sourceId); break;
         case 'close-modal': app.closeModal(); break;
         case 'toggle-register':
             app.state.isRegistering = !app.state.isRegistering;
@@ -932,6 +944,7 @@ document.addEventListener('submit', async e => {
             case 'budget': await app.saveBudget(form); break;
             case 'edit-expense': await app.submitEditExpense(form); break;
             case 'change-password': await app.submitPasswordChange(form); break;
+            case 'csharp-connect': await app.connectCSharp(form); break;
             case 'expense-filters':
                 app.state.filters = Object.fromEntries(['search','category','from','to','currency','minAmount','maxAmount','sort'].map(key => [key, form.elements.namedItem(key).value.trim()]));
                 app.state.expensePage.page = 1;

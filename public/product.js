@@ -37,7 +37,7 @@ Object.assign(app, {
                     <label for="spending-target">Monthly target (${escapeHTML(i.currency)})</label>
                     <input id="spending-target" type="number" min="0" max="99999999" step="10" value="${Math.ceil(i.projectedTotal || 1000)}" data-input="spending-target">
                     <div id="target-result" class="target-result" aria-live="polite"></div>
-                    <p class="fine-print">Estimate = spending through today ÷ elapsed calendar days × days in this month. Future-dated entries are excluded. This is a planning aid based on your recorded data.</p>
+                    <p class="fine-print">Daily-pace estimate = spending through today ÷ elapsed calendar days × days in this month. The month-end estimate also respects imported payments scheduled through month-end. Future-dated expense entries are excluded. This is a planning aid based on your recorded data.</p>
                 </section>
                 <section class="card"><h2>Worth a closer look</h2>
                     ${largest ? `<p class="insight-highlight">${escapeHTML(largest.merchant)}</p><p>${fmtMoney(largest.amount)} ${escapeHTML(largest.currency)} · ${escapeHTML(largest.category)}</p><p class="muted">Largest recorded expense this month, on ${new Date(largest.date).toLocaleDateString()}.</p>` : '<p class="muted">Add your first expense this month to start seeing patterns here.</p>'}

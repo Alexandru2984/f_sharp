@@ -47,6 +47,10 @@
 
         <h3>POST /api/account/revoke-sessions</h3><p>Signs out every device, including the current one. Changing a password revokes other sessions and renews the current session.</p>
         <h3>GET /api/insights?currency=RON</h3><p>Current-month spending through today, daily average, month-end estimate, comparison with the same period last month, no-spend days, weekday totals and recently active recurring charges. Future-dated transactions are excluded from the forecast. Days are UTC calendar days.</p>
+        <h2 style="margin-top:2rem;">C# subscription integration</h2>
+        <p>Open Integrations in Finance. Create a personal read-only token in C# Expense Tracker account settings, then paste it into Finance. No passwords, browser cookies or automatic account mapping are shared.</p>
+        <p><code>GET /api/integrations/csharp</code> shows the saved snapshot and planning alerts. <code>POST /api/integrations/csharp/connect</code> accepts <code>{ token }</code>; <code>POST /api/integrations/csharp/sync</code> refreshes it (30-second cooldown). <code>DELETE /api/integrations/csharp</code> removes the local connection and imported plans. Revoke the token in C# to invalidate other copies.</p>
+        <p>Amounts stay separate by currency; annual payments enter scheduled cashflow in full. No actual expenses are created. A rejected upstream token returns <code>424</code>, preserving the independent Finance login. Snapshot failures retain the previous data with a visible status.</p>
         <h2 style="margin-top: 2rem;">Expenses</h2>
 
         <h3>GET /api/expenses</h3>

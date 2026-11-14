@@ -88,6 +88,23 @@ module Storage =
         """
         cmd.ExecuteNonQuery() |> ignore
 
+        conn.Execute("""
+            CREATE TABLE IF NOT EXISTS CSharpConnections(
+                UserId INTEGER PRIMARY KEY REFERENCES Users(Id), TokenCiphertext TEXT NOT NULL,
+                LastSyncedAt DATETIME NOT NULL, LastAttemptAt DATETIME NOT NULL,
+                TokenExpiresAt DATETIME NOT NULL, Status TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS PlannedSubscriptions(
+                UserId INTEGER NOT NULL REFERENCES Users(Id), SourceId TEXT NOT NULL,
+                Name TEXT NOT NULL, Cost DECIMAL NOT NULL, Currency TEXT NOT NULL,
+                BillingPeriod TEXT NOT NULL, NextBillingDate DATETIME NOT NULL,
+                Category TEXT NOT NULL, IsActive BOOLEAN NOT NULL, UpdatedAt DATETIME NOT NULL,
+                PRIMARY KEY(UserId,SourceId));
+            CREATE TABLE IF NOT EXISTS IntegrationPriceAlerts(
+                UserId INTEGER NOT NULL REFERENCES Users(Id), SourceId TEXT NOT NULL,
+                Name TEXT NOT NULL, OldCost DECIMAL NOT NULL, NewCost DECIMAL NOT NULL,
+                Currency TEXT NOT NULL, DetectedAt DATETIME NOT NULL, PRIMARY KEY(UserId,SourceId));
+        """) |> ignore
+
         // Lightweight migration for databases created before RuleCode existed.
         if not (columnExists conn "Anomalies" "RuleCode") then
             conn.Execute("ALTER TABLE Anomalies ADD COLUMN RuleCode TEXT NOT NULL DEFAULT 'LEGACY'") |> ignore
@@ -343,3 +360,57 @@ module Storage =
                 let hash = BCrypt.Net.BCrypt.HashPassword(password)
                 createUser username hash |> ignore
             | Some _ -> ()
+
+    let getCSharpConnection userId =
+        use conn = new SqliteConnection(connectionString)
+        conn.Query<CSharpConnection>("SELECT * FROM CSharpConnections WHERE UserId=@UserId", {| UserId=userId |}) |> Seq.tryHead
+
+    let getPlannedSubscriptions userId =
+        use conn = new SqliteConnection(connectionString)
+        conn.Query<PlannedSubscription>("SELECT SourceId,Name,Cost,Currency,BillingPeriod,NextBillingDate,Category,IsActive,UpdatedAt FROM PlannedSubscriptions WHERE UserId=@UserId ORDER BY Name,SourceId", {| UserId=userId |}) |> List.ofSeq
+
+    let getIntegrationPriceAlerts userId =
+        use conn = new SqliteConnection(connectionString)
+        conn.Query<IntegrationPriceAlert>("SELECT SourceId,Name,OldCost,NewCost,Currency,DetectedAt FROM IntegrationPriceAlerts WHERE UserId=@UserId ORDER BY DetectedAt DESC", {| UserId=userId |}) |> List.ofSeq
+
+    let saveCSharpSnapshot userId ciphertext (snapshot: CSharpSnapshot) (now: DateTime) =
+        use conn = new SqliteConnection(connectionString)
+        conn.Open()
+        use tx = conn.BeginTransaction()
+        conn.Execute("""INSERT INTO CSharpConnections(UserId,TokenCiphertext,LastSyncedAt,LastAttemptAt,TokenExpiresAt,Status)
+            VALUES(@UserId,@Token,@Now,@Now,@Expires,'ok') ON CONFLICT(UserId) DO UPDATE SET
+            TokenCiphertext=@Token,LastSyncedAt=@Now,LastAttemptAt=@Now,TokenExpiresAt=@Expires,Status='ok'""",
+            {| UserId=userId; Token=ciphertext; Now=now; Expires=snapshot.TokenExpiresAt |}, tx) |> ignore
+        for s in snapshot.Subscriptions do
+            conn.Execute("""INSERT INTO IntegrationPriceAlerts(UserId,SourceId,Name,OldCost,NewCost,Currency,DetectedAt)
+                SELECT @UserId,@SourceId,@Name,Cost,@Cost,Currency,@Now FROM PlannedSubscriptions
+                WHERE UserId=@UserId AND SourceId=@SourceId AND IsActive=1 AND @IsActive=1
+                    AND Currency=@Currency AND @Cost>Cost
+                ON CONFLICT(UserId,SourceId) DO UPDATE SET Name=excluded.Name,OldCost=excluded.OldCost,
+                    NewCost=excluded.NewCost,Currency=excluded.Currency,DetectedAt=excluded.DetectedAt""",
+                {| UserId=userId; SourceId=s.SourceId; Name=s.Name; Cost=s.Cost; Currency=s.Currency; IsActive=s.IsActive; Now=now |}, tx) |> ignore
+        conn.Execute("DELETE FROM PlannedSubscriptions WHERE UserId=@UserId", {| UserId=userId |}, tx) |> ignore
+        for s in snapshot.Subscriptions do
+            conn.Execute("""INSERT INTO PlannedSubscriptions(UserId,SourceId,Name,Cost,Currency,BillingPeriod,NextBillingDate,Category,IsActive,UpdatedAt)
+                VALUES(@UserId,@SourceId,@Name,@Cost,@Currency,@BillingPeriod,@NextBillingDate,@Category,@IsActive,@UpdatedAt)""",
+                {| UserId=userId; SourceId=s.SourceId; Name=s.Name; Cost=s.Cost; Currency=s.Currency; BillingPeriod=s.BillingPeriod; NextBillingDate=s.NextBillingDate; Category=s.Category; IsActive=s.IsActive; UpdatedAt=s.UpdatedAt |}, tx) |> ignore
+        conn.Execute("""DELETE FROM IntegrationPriceAlerts WHERE UserId=@UserId AND NOT EXISTS (
+            SELECT 1 FROM PlannedSubscriptions p WHERE p.UserId=@UserId AND p.SourceId=IntegrationPriceAlerts.SourceId
+                AND p.IsActive=1 AND p.Currency=IntegrationPriceAlerts.Currency AND p.Cost=IntegrationPriceAlerts.NewCost)""", {| UserId=userId |}, tx) |> ignore
+        tx.Commit()
+
+    let markCSharpSyncFailure userId status (now: DateTime) =
+        use conn = new SqliteConnection(connectionString)
+        conn.Execute("UPDATE CSharpConnections SET Status=@Status,LastAttemptAt=@Now WHERE UserId=@UserId", {| UserId=userId; Status=status; Now=now |}) |> ignore
+
+    let dismissIntegrationPriceAlert userId sourceId =
+        use conn = new SqliteConnection(connectionString)
+        conn.Execute("DELETE FROM IntegrationPriceAlerts WHERE UserId=@UserId AND SourceId=@SourceId", {| UserId=userId; SourceId=sourceId |}) > 0
+
+    let disconnectCSharp userId =
+        use conn = new SqliteConnection(connectionString)
+        conn.Open()
+        use tx = conn.BeginTransaction()
+        for table in ["IntegrationPriceAlerts";"PlannedSubscriptions";"CSharpConnections"] do
+            conn.Execute(sprintf "DELETE FROM %s WHERE UserId=@UserId" table, {| UserId=userId |}, tx) |> ignore
+        tx.Commit()

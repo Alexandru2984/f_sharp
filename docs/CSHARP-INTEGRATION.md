@@ -53,3 +53,24 @@ administrative. Deconectarea F# șterge legătura și datele sincronizate; revoc
 blochează sincronizările următoare, iar snapshotul vechi este marcat ca nesincronizat.
 Modificările în C# se limitează la integrare și actualizările de runtime necesare unei
 lansări susținute. Nu se includ backupuri `.env` sau alte fișiere preexistente necomise.
+
+## Verificare efectuată
+
+- C#: 35 teste, NuGet/npm fără advisories cunoscute în sursele consultate; .NET 10 și build Vite 8.
+- F#: 112 teste unitare/SQLite, 48 verificări HTTP și 138 verificări Chromium/WCAG la 1440/390/320 px.
+- `scripts/verify_csharp_integration.py`: PostgreSQL nou, API C# real, TLS nginx cu CA efemeră,
+  server F# real, conturi fictive, creare token, import, prognoză, scumpire, plată efectivă
+  explicită, revocare, păstrarea sesiunii F#, izolare pe user și deconectare. Totul într-o
+  rețea separată; fără secrete/date/certificate de producție, fără schimbarea trust store-ului.
+- Snapshotul are maximum 5000 înregistrări / 4 MiB. Cost și isActive sunt câmpuri JSON
+  obligatorii, evitând transformarea implicită a unor câmpuri lipsă în valori zero/false.
+- O scădere ulterioară de preț curăță o alertă de scumpire care nu mai reflectă prețul curent.
+
+Testul complet se poate repeta cu sudo, o imagine C# locală și imaginea PostgreSQL locală:
+
+```sh
+sudo python3 scripts/verify_csharp_integration.py --csharp-image IMAGINE_API --postgres-image IMAGINE_PG
+```
+
+Conectarea conturilor reale rămâne o acțiune explicită a utilizatorului în interfețe.
+Niciun token personal real nu a fost creat sau copiat prin conversație.

@@ -29,3 +29,5 @@ node_modules/
 *.db-*
 *.db.*
 TestResults/
+
+__pycache__/

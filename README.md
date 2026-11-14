@@ -25,6 +25,7 @@ late-night transactions. The frontend is a dependency-free vanilla JS SPA
   resurrected by later runs. Detection re-runs automatically in the
   background after every data change, and the engine is near-linear:
   a 10,000-expense run takes ~1.5s end to end.
+- **C# Expense Tracker integration** — link a personal read-only token to import subscription plans, upcoming payments and price alerts. Encrypted credentials, revocation, atomic refresh and per-user isolation; planned payments never create actual expenses. [Contract and setup](docs/CSHARP-INTEGRATION.md).
 - **Spending insights** — current-month forecast, daily average, same-period comparison, no-spend days, weekday breakdown and an interactive monthly-target planner. Forecasts use UTC calendar days through today and exclude future entries.
 - **Responsive workspace** — desktop and mobile navigation, light/dark themes, keyboard-accessible dialogs, mobile table cards and browser-tested layouts down to 320 px.
 - **Recurring charge detection** — subscriptions/rent/utilities identified by

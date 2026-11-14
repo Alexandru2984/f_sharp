@@ -15,7 +15,7 @@ const AxeBuilder = require('@axe-core/playwright').default;
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(),'finance-browser-'));
     const port = await new Promise(resolve => { const socket=net.createServer(); socket.listen(0,'127.0.0.1',() => { const p=socket.address().port; socket.close(() => resolve(p)); }); });
     const base = `http://127.0.0.1:${port}`;
-    const service = spawn(process.env.DOTNET_BIN || 'dotnet',[assembly], { cwd:tmp, env:{ ...process.env, DB_PATH:path.join(tmp,'test.db'), KEYS_DIR:path.join(tmp,'keys'), PUBLIC_DIR:path.join(root,'public'), ALLOWED_ORIGINS:base, ASPNETCORE_URLS:base, ADMIN_USERNAME:'', ADMIN_PASSWORD:'' }, stdio:'ignore' });
+    const service = spawn(process.env.DOTNET_BIN || 'dotnet',[assembly], { cwd:tmp, env:{ ...process.env, DB_PATH:path.join(tmp,'test.db'), KEYS_DIR:path.join(tmp,'keys'), PUBLIC_DIR:path.join(root,'public'), ALLOWED_ORIGINS:base, ASPNETCORE_URLS:base, ADMIN_USERNAME:'', ADMIN_PASSWORD:'', CSHARP_INTEGRATION_ENABLED:'false' }, stdio:'ignore' });
     let browser;
     let checks=0;
     const check=(value,message) => { assert.ok(value,message); checks++; };
@@ -83,6 +83,44 @@ const AxeBuilder = require('@axe-core/playwright').default;
             check(await page.locator('#app-content img').count()===0,'merchant text is escaped');
             await navigate('account');
             check(await page.locator('[data-action="revoke-sessions"]').count()===1,'global sign-out available');
+            // Exercise connector UI with a synthetic provider contract, never a real account token.
+            const testSource='00000001-0000-0000-0000-000000000000';
+            const due=new Date();due.setDate(due.getDate()+2);
+            const planned={ sourceId:testSource,name:'Studio <script>not executable</script>',cost:120,currency:'EUR',billingPeriod:'Yearly',nextBillingDate:due.toISOString().slice(0,10)+'T00:00:00',category:'Software',isActive:true,updatedAt:new Date().toISOString() };
+            const providerView={ connection:{available:true,connected:false,state:'disconnected',lastSyncedAt:null,tokenExpiresAt:null,subscriptionCount:0},summary:{currency:'EUR',monthlyEquivalent:10,annualEquivalent:120,remainingThisMonth:120,activeCount:1,upcoming:[{sourceId:testSource,name:planned.name,cost:120,currency:'EUR',dueDate:planned.nextBillingDate,matchedExpenseId:null}],alerts:[{sourceId:testSource,kind:'price-increase',severity:'high',message:'Studio increased from 100 to 120 EUR.'}]},subscriptions:[] };
+            await page.route('**/api/integrations/csharp**',async route=>{
+                const req=route.request();let data=providerView;
+                if(req.method()==='POST') {
+                    providerView.connection={...providerView.connection,connected:true,state:'ok',lastSyncedAt:new Date().toISOString(),tokenExpiresAt:new Date(Date.now()+86400000).toISOString(),subscriptionCount:1};providerView.subscriptions=[planned];
+                } else if(req.method()==='DELETE') {
+                    if(req.url().includes('/alerts/')) providerView.summary.alerts=[];
+                    else { providerView.connection.connected=false;providerView.connection.state='disconnected';providerView.subscriptions=[]; }
+                    data={status:'success'};
+                }
+                await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(data)});
+            });
+            const countBefore = await page.evaluate(async()=> (await (await fetch('/api/expenses')).json()).total);
+            await page.locator('#app-content [data-page="integrations"]').click();
+            await page.locator('[data-form="csharp-connect"]').waitFor();
+            await page.locator('#csharp-token').fill('fin_'+'a'.repeat(43));
+            await page.locator('[data-form="csharp-connect"] button[type="submit"]').click();
+            await page.getByText('Connected',{exact:true}).waitFor();
+            check(await page.locator('#app-content script').count()===0,'planned subscription names are escaped');
+            check(await page.evaluate(()=>!JSON.stringify(localStorage).includes('fin_')),'connector credentials never reach localStorage');
+            check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'connector fits mobile viewport');
+            const connectorAccessibility=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
+            check(connectorAccessibility.violations.length===0,'connector WCAG: '+connectorAccessibility.violations.map(v=>v.id).join(', '));
+            await page.locator('[data-action="csharp-dismiss-price"]').click();
+            await page.waitForFunction(()=>document.querySelectorAll('[data-action="csharp-dismiss-price"]').length===0);
+            await page.locator('[data-action="csharp-sync"]').click();
+            await page.waitForFunction(()=>document.getElementById('app-content').getAttribute('aria-busy')==='false');
+            page.once('dialog',dialog=>dialog.accept());
+            await page.locator('[data-action="csharp-disconnect"]').click();
+            await page.getByText('Not connected',{exact:true}).waitFor();
+            const countAfter=await page.evaluate(async()=> (await (await fetch('/api/expenses')).json()).total);
+            check(countBefore===countAfter,'subscription synchronization never creates actual expenses');
+            await page.unroute('**/api/integrations/csharp**');
+            await navigate('account');
             await page.locator('#theme-toggle').click();
             check(await page.locator('html').getAttribute('data-theme')==='light','theme switches');
             await page.waitForFunction(()=>document.getElementById('app-content').getAttribute('aria-busy')==='false');

@@ -262,6 +262,36 @@ module Program =
                 let anomalies = AnomalyEngine.runAll userId
                 json {| expenses = inserted; budgets = List.length DemoData.budgets; anomalies = anomalies |} next ctx
 
+    let getCSharpHandler : HttpHandler =
+        fun next ctx -> json (CSharpIntegration.view (getUserId ctx) (currencyParam ctx)) next ctx
+
+    let private synchronizeCSharp token : HttpHandler =
+        fun next ctx -> task {
+            let provider = ctx.RequestServices.GetRequiredService<IDataProtectionProvider>()
+            match! CSharpIntegration.synchronize provider ctx.RequestAborted (getUserId ctx) token with
+            | Ok () -> return! getCSharpHandler next ctx
+            | Error failure ->
+                return! (setStatusCode failure.Status >=> json {| error=failure.Message; code=failure.Code |}) next ctx
+        }
+
+    let connectCSharpHandler : HttpHandler =
+        fun next ctx -> task {
+            match! tryBindJson<ConnectCSharpRequest> ctx with
+            | Error message -> return! badRequest message next ctx
+            | Ok request -> return! synchronizeCSharp (Some request.Token) next ctx
+        }
+
+    let disconnectCSharpHandler : HttpHandler =
+        fun next ctx -> task {
+            do! CSharpIntegration.disconnect (getUserId ctx)
+            return! json {| status="success" |} next ctx
+        }
+
+    let dismissCSharpPriceHandler (sourceId: string) : HttpHandler =
+        fun next ctx ->
+            if Storage.dismissIntegrationPriceAlert (getUserId ctx) sourceId then json {| status="success" |} next ctx
+            else (setStatusCode 404 >=> json {| error="Alert not found" |}) next ctx
+
     let changePasswordHandler : HttpHandler =
         fun next ctx ->
             task {
@@ -359,7 +389,12 @@ module Program =
         fun next ctx -> json (Stats.getBudgetStatus (getUserId ctx) (currencyParam ctx)) next ctx
 
     let getCurrenciesHandler : HttpHandler =
-        fun next ctx -> json (Stats.getCurrencies (getUserId ctx)) next ctx
+        fun next ctx ->
+            let actual = Stats.getCurrencies (getUserId ctx)
+            let known = actual |> List.map(fun c -> c.Currency) |> Set.ofList
+            let planned = Storage.getPlannedSubscriptions (getUserId ctx) |> List.map(fun s -> s.Currency) |> List.distinct |> List.filter(fun c -> not (Set.contains c known))
+            let extra = planned |> List.map(fun c -> ({ Currency=c; Count=0; Total=0m } : Stats.CurrencySummary))
+            json (actual@extra) next ctx
 
     let postBudgetHandler : HttpHandler =
         fun next ctx ->
@@ -386,6 +421,7 @@ module Program =
                 route "/api/anomalies" >=> getAnomaliesHandler
                 route "/api/recurring" >=> getRecurringHandler
                 route "/api/insights" >=> getInsightsHandler
+                route "/api/integrations/csharp" >=> getCSharpHandler
                 route "/api/stats" >=> getStatsHandler
                 route "/api/categories" >=> getCategoriesHandler
                 route "/api/currencies" >=> getCurrenciesHandler
@@ -402,11 +438,15 @@ module Program =
                 route "/api/demo-data" >=> loadDemoDataHandler
                 route "/api/account/change-password" >=> changePasswordHandler
                 route "/api/account/revoke-sessions" >=> revokeSessionsHandler
+                route "/api/integrations/csharp/connect" >=> connectCSharpHandler
+                route "/api/integrations/csharp/sync" >=> synchronizeCSharp None
             ]
             PUT >=> choose [
                 routef "/api/expenses/%i" putExpenseHandler
             ]
             DELETE >=> choose [
+                route "/api/integrations/csharp" >=> disconnectCSharpHandler
+                routef "/api/integrations/csharp/alerts/%s" dismissCSharpPriceHandler
                 routef "/api/expenses/%i" deleteExpenseHandler
                 routef "/api/budgets/%s" deleteBudgetHandler
             ]
@@ -505,7 +545,7 @@ module Program =
                                     QueueLimit = 0))
                     if path = "/api/login" || path = "/api/register" then
                         fixedWindow ("auth:" + ip) 10
-                    elif path = "/api/account/change-password" || path = "/api/account/revoke-sessions" || path = "/api/anomalies/run" || path = "/api/demo-data" || path = "/api/expenses/import-csv" then
+                    elif path.StartsWith("/api/integrations/csharp") || path = "/api/account/change-password" || path = "/api/account/revoke-sessions" || path = "/api/anomalies/run" || path = "/api/demo-data" || path = "/api/expenses/import-csv" then
                         fixedWindow ("heavy:" + principalId) 15
                     elif path.StartsWith("/api/") then
                         fixedWindow ("api:" + principalId) 240
