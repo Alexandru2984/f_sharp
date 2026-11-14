@@ -433,6 +433,11 @@ module Program =
             return! json result next ctx
         | Error (code,message) -> return! (setStatusCode code >=> json {|error=message|}) next ctx
     })
+
+    let discardImportHandler id : HttpHandler =
+        fun next ctx ->
+            if ImportWorkflow.discard (getUserId ctx) id then json {|status="discarded"|} next ctx
+            else (setStatusCode 404 >=> json {|error="Pending import not found."|}) next ctx
         
     let runAnomaliesHandler : HttpHandler =
         fun next ctx ->
@@ -521,6 +526,7 @@ module Program =
                 routef "/api/expenses/%i" putExpenseHandler
             ]
             DELETE >=> choose [
+                routef "/api/imports/%s" discardImportHandler
                 route "/api/integrations/csharp" >=> disconnectCSharpHandler
                 routef "/api/integrations/csharp/alerts/%s" dismissCSharpPriceHandler
                 routef "/api/expenses/%i" deleteExpenseHandler

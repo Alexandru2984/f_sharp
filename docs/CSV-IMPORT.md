@@ -32,6 +32,8 @@ does not provide this review/undo workflow.
   later changed back. Repeated undo returns the stored receipt. Manual expenses and other
   batches remain unaffected. An undone batch cannot be committed again.
 - GET `/api/imports`: the latest 20 owned batch receipts/current preview.
+- DELETE `/api/imports/{id}`: immediately discards only an owned pending preview and
+  its staging rows. It cannot remove a committed batch or actual expenses.
 
 Duplicate candidates match calendar day, exact decimal amount, currency, merchant
 (case insensitive) and description. Category is excluded. Same-day/time-different
@@ -59,6 +61,10 @@ connection and does not verify the authenticity of a statement. Batch receipts r
 with the account; staging rows are deleted after commit/expiry. Any future expense-writing
 path must clear `ImportUnedited` when changing an existing expense.
 
-Verification: 132 F#/SQLite tests; 48 baseline HTTP checks and 23 additional real multipart
+Verification: 135 F#/SQLite tests; 48 baseline HTTP checks and 27 additional real multipart
 HTTP checks on disposable state. Includes concurrent commit, replay, deduplication against
 newly inserted expenses, expiry cleanup, foreign-account/CSRF rejection and undo after edits.
+The browser workflow adds file mapping, duplicate selection, refresh/resume, expiry,
+escaped source text and accessible confirmation at 1440, 390 and 320 px.
+The database also marks edits through a trigger, so an older rollback binary cannot
+leave a changed imported expense eligible for deletion by a later undo.

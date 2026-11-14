@@ -136,6 +136,11 @@ module Storage =
         if not (columnExists conn "Expenses" "ImportUnedited") then
             conn.Execute("ALTER TABLE Expenses ADD COLUMN ImportUnedited INTEGER NOT NULL DEFAULT 0") |> ignore
         conn.Execute("CREATE INDEX IF NOT EXISTS IX_Expenses_ImportBatch ON Expenses(UserId,ImportBatchId)") |> ignore
+        // Also protects edits made by an older binary after a release rollback.
+        conn.Execute("""CREATE TRIGGER IF NOT EXISTS MarkImportedExpenseEdited
+            AFTER UPDATE OF Amount,Currency,Category,Merchant,Description,Date ON Expenses
+            WHEN NEW.ImportUnedited=1
+            BEGIN UPDATE Expenses SET ImportUnedited=0 WHERE Id=NEW.Id; END""") |> ignore
 
         // Preserve each legacy budget in the account's dominant currency once.
         if not (columnExists conn "Budgets" "Currency") then

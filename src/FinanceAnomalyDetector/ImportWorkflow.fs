@@ -40,7 +40,8 @@ module ImportWorkflow =
                                      | _ -> row)
 
     let batchView (batch: ImportBatch) =
-        {| id=batch.Id; fileName=batch.FileName; status=batch.Status; createdAt=batch.CreatedAt; expiresAt=batch.ExpiresAt
+        {| id=batch.Id; fileName=batch.FileName; status=batch.Status
+           createdAt=DateTime.SpecifyKind(batch.CreatedAt,DateTimeKind.Utc); expiresAt=DateTime.SpecifyKind(batch.ExpiresAt,DateTimeKind.Utc)
            validRows=batch.ValidRows; invalidRows=batch.InvalidRows; ignoredRows=batch.IgnoredRows; duplicateRows=batch.DuplicateRows
            importedRows=batch.ImportedRows; skippedDuplicates=batch.SkippedDuplicates
            undoDeletedRows=batch.UndoDeletedRows; undoPreservedRows=batch.UndoPreservedRows |}
@@ -105,6 +106,10 @@ module ImportWorkflow =
         use conn = new SqliteConnection(Storage.connectionString)
         conn.Query<ImportBatch>("SELECT * FROM ImportBatches WHERE UserId=@UserId AND (Status<>'preview' OR ExpiresAt>@Now) ORDER BY CreatedAt DESC LIMIT 20", {|UserId=userId;Now=DateTime.UtcNow|})
         |> Seq.map batchView |> List.ofSeq
+
+    let discard userId batchId =
+        use conn = new SqliteConnection(Storage.connectionString)
+        conn.Execute("DELETE FROM ImportBatches WHERE Id=@Id AND UserId=@UserId AND Status='preview'", {|Id=batchId;UserId=userId|}) > 0
 
     let commit userId batchId skipDuplicates =
         use conn = new SqliteConnection(Storage.connectionString)

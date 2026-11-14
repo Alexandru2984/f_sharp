@@ -81,6 +81,7 @@ def main():
                 body,h=upload('/preview',csv,owner,options)
                 preview,_=request('/api/imports/preview','POST',body,owner,h)
                 batch=preview['batch']['id']
+                assert preview['batch']['expiresAt'].endswith('Z')
                 assert preview['readyRows']==1 and preview['duplicateRows']==1
                 assert preview['batch']['invalidRows']==1 and preview['batch']['ignoredRows']==1
                 assert 'userId' not in preview['batch']
@@ -113,6 +114,12 @@ def main():
                 body,h=upload('/preview',csv,other,dict(options,columns={'date':0,'amount':1}))
                 request('/api/imports/preview','POST',body,other,h,expected=400)
                 request('/api/imports/inspect','POST',{},other,expected=400)
+                body,h=upload('/preview',csv,other,options)
+                pending,_=request('/api/imports/preview','POST',body,other,h)
+                pending_id=pending['batch']['id']
+                request('/api/imports/'+pending_id,'DELETE',cookie=owner,expected=404)
+                request('/api/imports/'+pending_id,'DELETE',cookie=other)
+                request('/api/imports/'+pending_id,cookie=other,expected=404)
                 print(f'PASS: {checks} import HTTP checks; real multipart parsing, preview, deduplication, retry, tenant/CSRF isolation, edited-row preservation and upload limits')
             finally:
                 process.terminate()

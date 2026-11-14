@@ -114,6 +114,40 @@ let ``only one pending preview per user is retained`` () =
     Assert.Equal(second.batch.id,(ImportWorkflow.getPreview user second.batch.id |> ok).batch.id)
 
 [<Fact>]
+let ``discard removes only owned pending data and cannot delete committed history`` () =
+    let owner,other = freshUser(),freshUser()
+    let dto = mkDto 10m "Food" "Shop" (DateTime(2026,11,3))
+    let preview = previewImport owner [dto]
+    Assert.False(ImportWorkflow.discard other preview.batch.id)
+    Assert.True(ImportWorkflow.discard owner preview.batch.id)
+    Assert.True(ImportWorkflow.getPreview owner preview.batch.id |> Result.isError)
+    let next = previewImport owner [dto]
+    ImportWorkflow.commit owner next.batch.id true |> ok |> ignore
+    Assert.False(ImportWorkflow.discard owner next.batch.id)
+    Assert.Single(Storage.getAllExpenses owner) |> ignore
+
+[<Fact>]
+let ``persisted preview times are returned explicitly in UTC`` () =
+    let user = freshUser()
+    let preview = previewImport user [mkDto 10m "Food" "Shop" (DateTime(2026,11,3))]
+    let loaded = ImportWorkflow.getPreview user preview.batch.id |> ok
+    Assert.Equal(DateTimeKind.Utc,loaded.batch.expiresAt.Kind)
+    Assert.Equal(DateTimeKind.Utc,(ImportWorkflow.history user).Head.createdAt.Kind)
+
+[<Fact>]
+let ``database trigger protects edits from an older rollback binary`` () =
+    let user = freshUser()
+    let preview = previewImport user [mkDto 10m "Food" "Shop" (DateTime(2026,11,3))]
+    ImportWorkflow.commit user preview.batch.id true |> ok |> ignore
+    use conn = new SqliteConnection(Storage.connectionString)
+    // This is the previous release's update shape, with no import-marker awareness.
+    conn.Execute("UPDATE Expenses SET Category='Reviewed' WHERE UserId=@UserId", {|UserId=user|}) |> ignore
+    let undone = ImportWorkflow.undo user preview.batch.id |> ok
+    Assert.Equal(0,undone.undoDeletedRows)
+    Assert.Equal(1,undone.undoPreservedRows)
+    Assert.Single(Storage.getAllExpenses user) |> ignore
+
+[<Fact>]
 let ``concurrent confirmations insert a batch exactly once`` () =
     let user = freshUser()
     let preview = previewImport user [mkDto 10m "Food" "Shop" (DateTime(2026,11,3))]
