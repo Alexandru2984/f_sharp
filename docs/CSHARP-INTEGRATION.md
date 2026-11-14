@@ -20,7 +20,7 @@ token personal creat în contul C# și introdus în sesiunea sa F#.
   conexiune pe loopback către nginx, TLS verificat pentru domeniul C#, fără redirecturi,
   cookies, proxy de mediu sau URL ales de utilizator. Protecție SSRF și fără extinderea
   accesului de rețea al serviciului F#.
-- Snapshot limitat ca număr și bytes, timeout, anulare, validare strictă a sumelor,
+- Snapshot limitat ca număr și bytes, maximum două conexiuni upstream simultane, timeout inclusiv la așteptare, anulare, validare strictă a sumelor,
   monedelor, identificatorilor și calendarelor. Înlocuire atomică doar după validarea
   întregului snapshot. Eșecul de sincronizare păstrează datele anterioare cu status vizibil.
 - Sincronizare la cerere, cu cooldown/rate limiting. Fără transfer automat de date din
@@ -57,7 +57,7 @@ lansări susținute. Nu se includ backupuri `.env` sau alte fișiere preexistent
 ## Verificare efectuată
 
 - C#: 35 teste, NuGet/npm fără advisories cunoscute în sursele consultate; .NET 10 și build Vite 8.
-- F#: 112 teste unitare/SQLite, 48 verificări HTTP și 138 verificări Chromium/WCAG la 1440/390/320 px.
+- F#: 112 teste unitare/SQLite, 48 verificări HTTP și 141 verificări Chromium/WCAG la 1440/390/320 px.
 - `scripts/verify_csharp_integration.py`: PostgreSQL nou, API C# real, TLS nginx cu CA efemeră,
   server F# real, conturi fictive, creare token, import, prognoză, scumpire, plată efectivă
   explicită, revocare, păstrarea sesiunii F#, izolare pe user și deconectare. Totul într-o

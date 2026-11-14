@@ -63,9 +63,13 @@ Object.assign(app, {
         const target = Number(value);
         if (!Number.isFinite(target) || target < 0 || target > 99999999) { result.textContent = 'Enter a target between 0 and 99,999,999.'; return; }
         const remaining = target - i.spentToDate;
-        if (i.daysRemaining === 0) result.textContent = `Month complete. ${remaining >= 0 ? 'Under' : 'Over'} target by ${fmtMoney(Math.abs(remaining))} ${i.currency}.`;
-        else if (remaining < 0) result.textContent = `Already ${fmtMoney(-remaining)} ${i.currency} above this target.`;
-        else result.textContent = `${fmtMoney(remaining / i.daysRemaining)} ${i.currency} per remaining day · ${fmtMoney(remaining)} left in your target.`;
+        const planned = Number(i.plannedRemainingThisMonth || 0);
+        const flexible = remaining - planned;
+        if (remaining < 0) result.textContent = `Already ${fmtMoney(-remaining)} ${i.currency} above this target in recorded spending.`;
+        else if (flexible < 0) result.textContent = `Recorded spending and scheduled payments exceed this target by ${fmtMoney(-flexible)} ${i.currency}.`;
+        else if (i.daysRemaining === 0) result.textContent = `Last day of this month: ${fmtMoney(flexible)} ${i.currency} unallocated after scheduled payments.`;
+        else result.textContent = `${fmtMoney(flexible / i.daysRemaining)} ${i.currency} per remaining day · ${fmtMoney(flexible)} unallocated${planned > 0 ? ` after reserving ${fmtMoney(planned)} for scheduled payments` : ' in your target'}.`;
+
     },
 
     renderSubscriptionsPage(el) {

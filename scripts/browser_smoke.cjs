@@ -53,6 +53,15 @@ const AxeBuilder = require('@axe-core/playwright').default;
             check(await page.locator('#dailyChart').count()===1,'daily chart rendered');
             await page.locator('#spending-target').fill('2000');
             check((await page.locator('#target-result').innerText()).length>10,'planner updates');
+            const plannedAllowance = await page.evaluate(()=>{
+                const previous=app.state.insights;
+                app.state.insights={...previous,currency:'EUR',spentToDate:100,daysRemaining:10,plannedRemainingThisMonth:200};
+                app.updateSpendingTarget(1000);
+                const text=document.getElementById('target-result').textContent;
+                app.state.insights=previous;app.updateSpendingTarget(document.getElementById('spending-target').value);
+                return text;
+            });
+            check(/70[.,]00 EUR per remaining day/.test(plannedAllowance),'daily allowance reserves imported scheduled payments');
             await navigate('subscriptions');
             check(await page.locator('.subscription-card').count()>0,'recurring patterns rendered');
             await navigate('budgets');

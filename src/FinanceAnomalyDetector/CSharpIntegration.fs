@@ -142,7 +142,7 @@ module CSharpIntegration =
           Subscriptions=subscriptions }
 
     let createHttpClient () =
-        let handler = new SocketsHttpHandler(UseProxy=false,UseCookies=false,AllowAutoRedirect=false,ConnectTimeout=TimeSpan.FromSeconds(3.0),PooledConnectionLifetime=TimeSpan.FromMinutes(5.0))
+        let handler = new SocketsHttpHandler(UseProxy=false,UseCookies=false,AllowAutoRedirect=false,MaxConnectionsPerServer=2,ConnectTimeout=TimeSpan.FromSeconds(3.0),PooledConnectionLifetime=TimeSpan.FromMinutes(5.0))
         handler.ConnectCallback <- fun context ct -> ValueTask<Stream>(task {
             if context.DnsEndPoint.Host <> "expenses.micutu.com" || context.DnsEndPoint.Port <> 443 then
                 invalidOp "Connector destination is not allowed"
