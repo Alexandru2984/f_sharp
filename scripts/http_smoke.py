@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the real HTTP/auth/database stack using disposable state, never production."""
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -88,7 +89,9 @@ def main():
             request('/api/expenses','POST',b'null',cookie, expected=400)
             request('/api/expenses','POST',b'[]',cookie, expected=400)
             request('/api/expenses','POST',cookie=cookie,headers={'Content-Type':'application/json'},expected=400)
-            expense = {'amount':12.5,'currency':'ron','category':'Food','merchant':'Shop','description':'','date':'2026-11-01T12:00:00'}
+            # Budgets only count the current month.
+            this_month = datetime.now(timezone.utc).strftime('%Y-%m-01T00:00:00')
+            expense = {'amount':12.5,'currency':'ron','category':'Food','merchant':'Shop','description':'','date':this_month}
             created, _ = request('/api/expenses','POST',expense,cookie)
             assert created['currency'] == 'RON'
             expense_id = created['id']
