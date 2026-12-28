@@ -1,0 +1,6 @@
+<Project>
+  <ItemGroup>
+    <!-- The SDK picks its own FSharp.Core, so a newer patch SDK would no longer match packages.lock.json. -->
+    <PackageReference Update="FSharp.Core" Version="10.1.404" />
+  </ItemGroup>
+</Project>
