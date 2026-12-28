@@ -280,8 +280,8 @@ let ``resolved anomalies are never resurrected by a re-run`` () =
 [<Fact>]
 let ``budgets upsert and delete`` () =
     let userId = freshUser ()
-    Storage.setBudget userId "Food" "USD" 100m
-    Storage.setBudget userId "Food" "USD" 250m
+    Assert.True(Storage.setBudget userId "Food" "USD" 100m)
+    Assert.True(Storage.setBudget userId "Food" "USD" 250m)
     let budget = Assert.Single(Storage.getBudgets userId)
     Assert.Equal(250m, budget.LimitAmount)
     Assert.True(Storage.deleteBudget userId "Food" "USD")
@@ -318,8 +318,8 @@ let ``anomaly IDs remain stable across unchanged runs`` () =
 [<Fact>]
 let ``budgets and filters keep currencies separate and search wildcards literal`` () =
     let userId = freshUser ()
-    Storage.setBudget userId "Food" "RON" 200m
-    Storage.setBudget userId "Food" "EUR" 50m
+    Assert.True(Storage.setBudget userId "Food" "RON" 200m)
+    Assert.True(Storage.setBudget userId "Food" "EUR" 50m)
     Assert.Equal(2,(Storage.getBudgets userId).Length)
     Storage.deleteBudget userId "Food" "EUR" |> ignore
     Assert.Equal("RON",(Assert.Single(Storage.getBudgets userId)).Currency)
