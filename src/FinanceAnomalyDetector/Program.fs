@@ -209,25 +209,44 @@ module Program =
         else guarded
 
     let exportCsvHandler : HttpHandler =
-        fun next ctx ->
+        fun next ctx -> task {
             match expenseQuery ctx with
-            | Error message -> badRequest message next ctx
+            | Error message -> return! badRequest message next ctx
             | Ok query ->
-                let expenses = Storage.getFilteredExpenses (getUserId ctx) query
-                let sb = System.Text.StringBuilder()
-                sb.AppendLine("Date,Amount,Currency,Category,Merchant,Description") |> ignore
-                for e in expenses do
-                    sb.AppendLine(
+                ctx.SetHttpHeader("Content-Disposition", "attachment; filename=\"expenses.csv\"")
+                ctx.SetContentType "text/csv; charset=utf-8"
+                use writer = new StreamWriter(ctx.Response.Body, System.Text.UTF8Encoding(false), 65536, true)
+                do! writer.WriteLineAsync("Date,Amount,Currency,Category,Merchant,Description")
+                for e in Storage.streamFilteredExpenses (getUserId ctx) query do
+                    ctx.RequestAborted.ThrowIfCancellationRequested()
+                    do! writer.WriteLineAsync(
                         String.Join(",", e.Date.ToString("yyyy-MM-ddTHH:mm:ss"),
                             e.Amount.ToString(Globalization.CultureInfo.InvariantCulture),
-                            csvField e.Currency, csvField e.Category, csvField e.Merchant, csvField e.Description)) |> ignore
-                ctx.SetHttpHeader("Content-Disposition", "attachment; filename=\"expenses.csv\"")
-                (setContentType "text/csv; charset=utf-8" >=> setBodyFromString (sb.ToString())) next ctx
+                            csvField e.Currency, csvField e.Category, csvField e.Merchant, csvField e.Description))
+                do! writer.FlushAsync()
+                return Some ctx
+        }
+
+    /// Bounds the memory of analytics: a request that waits too long gets a clear
+    /// answer instead of exhausting the process.
+    let withAnalyticsGate (handler: HttpHandler) : HttpHandler =
+        fun next ctx -> task {
+            let! acquired = Storage.historyGate.WaitAsync(TimeSpan.FromSeconds 15.0, ctx.RequestAborted)
+            if not acquired then
+                ctx.SetHttpHeader("Retry-After", "5")
+                return! (setStatusCode 503 >=> json {| error = "Analytics are busy. Please retry shortly." |}) next ctx
+            else
+                try return! handler next ctx
+                finally Storage.historyGate.Release() |> ignore
+        }
+
+    let conflict (message: string) : HttpHandler =
+        setStatusCode 409 >=> json {| error = message |}
 
     let getRecurringHandler : HttpHandler =
         fun next ctx ->
             let currency = currencyParam ctx
-            let expenses = Storage.getAllExpenses (getUserId ctx) |> List.filter (fun e -> currency |> Option.forall ((=) e.Currency))
+            let expenses = Storage.getExpenseHistory (getUserId ctx) |> List.filter (fun e -> currency |> Option.forall ((=) e.Currency))
             json (Recurring.detect expenses) next ctx
 
     let getInsightsHandler : HttpHandler =
@@ -326,9 +345,11 @@ module Program =
                 | Ok dto ->
                     match Validation.validateExpense dto with
                     | Ok validDto ->
-                        let exp = Storage.insertExpense (getUserId ctx) validDto
-                        scheduleDetection ctx
-                        return! json exp next ctx
+                        match Storage.insertExpense (getUserId ctx) validDto with
+                        | Ok exp ->
+                            scheduleDetection ctx
+                            return! json exp next ctx
+                        | Error message -> return! conflict message next ctx
                     | Error errors ->
                         return! (setStatusCode 400 >=> json {| errors = errors |}) next ctx
             }
@@ -353,10 +374,12 @@ module Program =
                         use reader = new StreamReader(stream)
                         try
                             let parsed = CsvImport.parseCsv reader
-                            let imported = Storage.insertExpenses (getUserId ctx) parsed.Valid
-                            if imported > 0 then scheduleDetection ctx
-                            let result = { ImportedRows = imported; SkippedRows = parsed.Skipped; ValidationErrors = parsed.Errors }
-                            return! json result next ctx
+                            match Storage.insertExpenses (getUserId ctx) parsed.Valid with
+                            | Error message -> return! conflict message next ctx
+                            | Ok imported ->
+                                if imported > 0 then scheduleDetection ctx
+                                let result = { ImportedRows = imported; SkippedRows = parsed.Skipped; ValidationErrors = parsed.Errors }
+                                return! json result next ctx
                         with :? CsvHelper.CsvHelperException ->
                             return! badRequest "Could not parse the CSV file; check the header row and delimiters" next ctx
             }
@@ -484,8 +507,10 @@ module Program =
                     elif isNull dto.Currency || not (System.Text.RegularExpressions.Regex.IsMatch(dto.Currency, "^[A-Za-z]{3}$")) then
                         return! badRequest "A three-letter currency is required." next ctx
                     else
-                        Storage.setBudget (getUserId ctx) (dto.Category.Trim()) (dto.Currency.ToUpperInvariant()) dto.LimitAmount
-                        return! json {| status = "success" |} next ctx
+                        if Storage.setBudget (getUserId ctx) (dto.Category.Trim()) (dto.Currency.ToUpperInvariant()) dto.LimitAmount then
+                            return! json {| status = "success" |} next ctx
+                        else
+                            return! conflict (sprintf "An account can hold at most %d budgets." Storage.MaxBudgetsPerUser) next ctx
             }
 
     let apiRoutes =
@@ -496,15 +521,15 @@ module Program =
                 route "/api/expenses" >=> getExpensesHandler
                 route "/api/expenses/export" >=> exportCsvHandler
                 route "/api/anomalies" >=> getAnomaliesHandler
-                route "/api/recurring" >=> getRecurringHandler
-                route "/api/insights" >=> getInsightsHandler
-                route "/api/integrations/csharp" >=> getCSharpHandler
-                route "/api/stats" >=> getStatsHandler
-                route "/api/categories" >=> getCategoriesHandler
-                route "/api/currencies" >=> getCurrenciesHandler
-                route "/api/trends" >=> getTrendsHandler
-                route "/api/budgets" >=> getBudgetsHandler
-                route "/api/reports/monthly" >=> getMonthlyReportHandler
+                route "/api/recurring" >=> withAnalyticsGate getRecurringHandler
+                route "/api/insights" >=> withAnalyticsGate getInsightsHandler
+                route "/api/integrations/csharp" >=> withAnalyticsGate getCSharpHandler
+                route "/api/stats" >=> withAnalyticsGate getStatsHandler
+                route "/api/categories" >=> withAnalyticsGate getCategoriesHandler
+                route "/api/currencies" >=> withAnalyticsGate getCurrenciesHandler
+                route "/api/trends" >=> withAnalyticsGate getTrendsHandler
+                route "/api/budgets" >=> withAnalyticsGate getBudgetsHandler
+                route "/api/reports/monthly" >=> withAnalyticsGate getMonthlyReportHandler
                 route "/api/me" >=> fun next ctx -> json {| username = ctx.User.Identity.Name |} next ctx
             ]
             POST >=> choose [
@@ -572,6 +597,9 @@ module Program =
 
         let dbPath = envOr "DB_PATH" (Path.Combine("data", "finance.db"))
         Storage.configure dbPath
+        match Int32.TryParse(envOr "MAX_EXPENSES_PER_USER" (string Storage.maxExpensesPerUser)) with
+        | true, limit when limit > 0 -> Storage.maxExpensesPerUser <- limit
+        | _ -> invalidArg "MAX_EXPENSES_PER_USER" "Expected a positive number"
 
         // Hosts permitted as the Origin/Referer of state-changing requests
         // (CSRF defense). Empty -> only the request's own Host is accepted.
@@ -613,19 +641,22 @@ module Program =
             options.GlobalLimiter <-
                 System.Threading.RateLimiting.PartitionedRateLimiter.Create<HttpContext, string>(fun ctx ->
                     let path = ctx.Request.Path.Value.ToLowerInvariant()
-                    let ip = Security.clientIp ctx
+                    let ip = Security.clientNetwork ctx
                     let principalId =
                         let claim = ctx.User.FindFirst(ClaimTypes.NameIdentifier)
                         if isNull claim then "ip:" + ip else "user:" + claim.Value
-                    let fixedWindow key limit =
+                    let limited (window: TimeSpan) key limit =
                         System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
                             key,
                             fun _ ->
                                 System.Threading.RateLimiting.FixedWindowRateLimiterOptions(
                                     PermitLimit = limit,
-                                    Window = TimeSpan.FromMinutes(1.0),
+                                    Window = window,
                                     QueueLimit = 0))
-                    if path = "/api/login" || path = "/api/register" then
+                    let fixedWindow = limited (TimeSpan.FromMinutes 1.0)
+                    if path = "/api/register" then
+                        limited (TimeSpan.FromHours 1.0) ("register:" + ip) 10
+                    elif path = "/api/login" then
                         fixedWindow ("auth:" + ip) 10
                     elif path.StartsWith("/api/imports") || path.StartsWith("/api/integrations/csharp") || path = "/api/account/change-password" || path = "/api/account/revoke-sessions" || path = "/api/anomalies/run" || path = "/api/demo-data" || path = "/api/expenses/import-csv" then
                         fixedWindow ("heavy:" + principalId) 15

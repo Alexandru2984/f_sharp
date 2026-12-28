@@ -3,6 +3,8 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <RuntimeIdentifiers>linux-x64</RuntimeIdentifiers>
+    <!-- One heap instead of one per core: the service runs under a 256 MB limit. -->
+    <ServerGarbageCollector>false</ServerGarbageCollector>
   </PropertyGroup>
 
   <ItemGroup>

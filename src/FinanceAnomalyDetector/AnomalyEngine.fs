@@ -56,7 +56,7 @@ module AnomalyEngine =
     /// (ExpenseId, RuleCode) pair - or a pre-RuleCode 'LEGACY' resolution for
     /// the same expense - is suppressed instead of resurrected.
     let private runUnlocked userId =
-        let expenses = Storage.getAllExpenses userId
+        let expenses = Storage.getExpenseHistory userId
         let resolvedKeys = Storage.getResolvedAnomalyKeys userId |> Set.ofList
         let isSuppressed (a: Anomaly) =
             Set.contains (a.ExpenseId, a.RuleCode) resolvedKeys
@@ -68,7 +68,10 @@ module AnomalyEngine =
         fresh.Length
 
     let runAll userId =
-        lock (userGates.GetOrAdd(userId, fun _ -> obj())) (fun () -> runUnlocked userId)
+        lock (userGates.GetOrAdd(userId, fun _ -> obj())) (fun () ->
+            Storage.historyGate.Wait()
+            try runUnlocked userId
+            finally Storage.historyGate.Release() |> ignore)
 
     // ---- background execution ----
 

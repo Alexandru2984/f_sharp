@@ -26,7 +26,7 @@ let ``highest risk category follows anomaly counts`` () =
     let anomalies =
         [ AnomalyRules.mkAnomaly 2 "NIGHT" 50 "r" "rec"
           AnomalyRules.mkAnomaly 4 "NIGHT" 50 "r" "rec" ]
-    let stats = Stats.computeDashboardStats now "USD" sample anomalies
+    let stats = Stats.computeDashboardStats now "USD" sample (anomalies |> List.map (fun a -> a.ExpenseId))
     Assert.Equal("Food", stats.HighestRiskCategory)
     Assert.Equal(2, stats.AnomalyCount)
 
@@ -106,7 +106,7 @@ let ``monthly report counts only anomalies on that month's expenses`` () =
     let anomalies =
         [ AnomalyRules.mkAnomaly 1 "NIGHT" 50 "r" "rec"   // May expense
           AnomalyRules.mkAnomaly 3 "NIGHT" 50 "r" "rec" ] // June expense
-    let report = Stats.computeMonthlyReport "2026-06" "USD" sample anomalies
+    let report = Stats.computeMonthlyReport "2026-06" "USD" sample (anomalies |> List.map (fun a -> a.ExpenseId))
     Assert.Equal(1, report.AnomalyCount)
 
 [<Fact>]

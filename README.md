@@ -119,10 +119,16 @@ real environment variables win). See `.env.example`.
 | `ASPNETCORE_URLS` | – | overrides `APP_PORT`, e.g. in containers |
 | `DB_PATH` | `data/finance.db` | SQLite database file |
 | `PUBLIC_DIR` | `./public` | static frontend directory |
+| `MAX_EXPENSES_PER_USER` | `50000` | expenses one account may hold; existing rows stay when it is lowered |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | – | seed an admin account at startup (both required; nothing is seeded otherwise) |
 
 The schema is created and migrated automatically at startup (WAL mode,
 enforced foreign keys, covering indexes).
+
+Limits that keep one account from affecting the others: the expense quota above,
+500 budgets per account, 10 registrations per hour from one network, and at most
+two analytics requests or detection runs in memory at a time. A request that waits
+more than 15 seconds gets HTTP 503 with `Retry-After`. Exports are streamed.
 
 ## API
 

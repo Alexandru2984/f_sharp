@@ -28,9 +28,14 @@ module Security =
         | true, _ -> Some "" // Reject ambiguous/multiple security headers.
         | _ -> None
 
-    let clientIp (ctx: HttpContext) =
+    /// The client for registration and sign-in limits. One IPv6 subscriber has a
+    /// whole /64, so a single address identifies nobody.
+    let clientNetwork (ctx: HttpContext) =
         match ctx.Connection.RemoteIpAddress with
         | null -> "unknown"
+        | addr when addr.IsIPv4MappedToIPv6 -> addr.MapToIPv4().ToString()
+        | addr when addr.AddressFamily = Net.Sockets.AddressFamily.InterNetworkV6 ->
+            Convert.ToHexString(addr.GetAddressBytes(), 0, 8)
         | addr -> addr.ToString()
 
     let isGuardedRequest (ctx: HttpContext) =

@@ -39,11 +39,11 @@ let ``preview saves no expenses and detects existing and within-file duplicates`
     let preview = previewImport user [dto;newDto;newDto]
     Assert.Equal(2,preview.duplicateRows)
     Assert.Equal(1,preview.readyRows)
-    Assert.Single(Storage.getAllExpenses user) |> ignore
+    Assert.Single(Storage.getExpenseHistory user) |> ignore
     let receipt = ImportWorkflow.commit user preview.batch.id true |> ok
     Assert.Equal(1,receipt.importedRows)
     Assert.Equal(2,receipt.skippedDuplicates)
-    Assert.Equal(2,(Storage.getAllExpenses user).Length)
+    Assert.Equal(2,(Storage.getExpenseHistory user).Length)
 
 [<Fact>]
 let ``preview and commit are tenant scoped and replay is idempotent`` () =
@@ -53,8 +53,8 @@ let ``preview and commit are tenant scoped and replay is idempotent`` () =
     Assert.True(ImportWorkflow.commit other preview.batch.id false |> Result.isError)
     ImportWorkflow.commit owner preview.batch.id true |> ok |> ignore
     ImportWorkflow.commit owner preview.batch.id false |> ok |> ignore
-    Assert.Single(Storage.getAllExpenses owner) |> ignore
-    Assert.Empty(Storage.getAllExpenses other)
+    Assert.Single(Storage.getExpenseHistory owner) |> ignore
+    Assert.Empty(Storage.getExpenseHistory other)
     Assert.Empty(ImportWorkflow.history other)
     Assert.True(ImportWorkflow.undo other preview.batch.id |> Result.isError)
 
@@ -94,13 +94,13 @@ let ``undo preserves edited and manually entered expenses and can be retried`` (
     let dto = mkDto 10m "Food" "Imported" (DateTime(2026,11,3))
     let preview = previewImport user [dto;{dto with Amount=20m}]
     ImportWorkflow.commit user preview.batch.id false |> ok |> ignore
-    let edited = Storage.getAllExpenses user |> List.find (fun e -> e.Amount=10m)
+    let edited = Storage.getExpenseHistory user |> List.find (fun e -> e.Amount=10m)
     Storage.updateExpense user edited.Id {dto with Category="Reviewed"} |> ignore
     Storage.insertExpense user {dto with Merchant="Manual"} |> ignore
     let undone = ImportWorkflow.undo user preview.batch.id |> ok
     Assert.Equal(1,undone.undoDeletedRows)
     Assert.Equal(1,undone.undoPreservedRows)
-    Assert.Equal(2,(Storage.getAllExpenses user).Length)
+    Assert.Equal(2,(Storage.getExpenseHistory user).Length)
     let repeated = ImportWorkflow.undo user preview.batch.id |> ok
     Assert.Equal(undone.undoDeletedRows,repeated.undoDeletedRows)
     Assert.True(ImportWorkflow.commit user preview.batch.id true |> Result.isError)
@@ -135,7 +135,7 @@ let ``discard removes only owned pending data and cannot delete committed histor
     let next = previewImport owner [dto]
     ImportWorkflow.commit owner next.batch.id true |> ok |> ignore
     Assert.False(ImportWorkflow.discard owner next.batch.id)
-    Assert.Single(Storage.getAllExpenses owner) |> ignore
+    Assert.Single(Storage.getExpenseHistory owner) |> ignore
 
 [<Fact>]
 let ``persisted preview times are returned explicitly in UTC`` () =
@@ -156,7 +156,7 @@ let ``database trigger protects edits from an older rollback binary`` () =
     let undone = ImportWorkflow.undo user preview.batch.id |> ok
     Assert.Equal(0,undone.undoDeletedRows)
     Assert.Equal(1,undone.undoPreservedRows)
-    Assert.Single(Storage.getAllExpenses user) |> ignore
+    Assert.Single(Storage.getExpenseHistory user) |> ignore
 
 [<Fact>]
 let ``concurrent confirmations insert a batch exactly once`` () =
@@ -165,7 +165,7 @@ let ``concurrent confirmations insert a batch exactly once`` () =
     let attempts = [| for _ in 1..2 -> System.Threading.Tasks.Task.Run(fun () -> ImportWorkflow.commit user preview.batch.id true) |]
     let results = System.Threading.Tasks.Task.WhenAll(attempts).GetAwaiter().GetResult()
     Assert.All(results,fun result -> Assert.True(Result.isOk result))
-    Assert.Single(Storage.getAllExpenses user) |> ignore
+    Assert.Single(Storage.getExpenseHistory user) |> ignore
 
 [<Fact>]
 let ``createUser and getUserByUsername roundtrip`` () =
@@ -188,7 +188,7 @@ let ``updatePassword persists the new hash`` () =
 let ``whole-number amounts survive the SQLite roundtrip`` () =
     let userId = freshUser ()
     Storage.insertExpense userId (mkDto 21m "Food" "KFC" (DateTime(2026, 6, 1))) |> ignore
-    let stored = Assert.Single(Storage.getAllExpenses userId)
+    let stored = Assert.Single(Storage.getExpenseHistory userId)
     Assert.Equal(21m, stored.Amount)
 
 [<Fact>]
@@ -197,7 +197,7 @@ let ``users only ever see their own data`` () =
     let bob = freshUser ()
     Storage.insertExpense alice (mkDto 10m "Food" "A" (DateTime(2026, 6, 1))) |> ignore
     Storage.insertExpense bob (mkDto 99m "Food" "B" (DateTime(2026, 6, 1))) |> ignore
-    let aliceExpenses = Storage.getAllExpenses alice
+    let aliceExpenses = Storage.getExpenseHistory alice
     Assert.Single(aliceExpenses) |> ignore
     Assert.Equal("A", aliceExpenses.Head.Merchant)
 
@@ -229,7 +229,7 @@ let ``queryExpenses filters by category, search and date range`` () =
 let ``updateExpense only touches the owner's row`` () =
     let owner = freshUser ()
     let intruder = freshUser ()
-    let expense = Storage.insertExpense owner (mkDto 10m "Food" "KFC" (DateTime(2026, 6, 1)))
+    let expense = Storage.insertExpense owner (mkDto 10m "Food" "KFC" (DateTime(2026, 6, 1))) |> ok
     Assert.False(Storage.updateExpense intruder expense.Id (mkDto 1m "X" "Y" (DateTime(2026, 6, 1))))
     Assert.True(Storage.updateExpense owner expense.Id (mkDto 15m "Food" "KFC" (DateTime(2026, 6, 1))))
     Assert.Equal(15m, (Storage.getExpenseById owner expense.Id).Value.Amount)
@@ -237,11 +237,11 @@ let ``updateExpense only touches the owner's row`` () =
 [<Fact>]
 let ``deleteExpense removes the expense and its anomalies`` () =
     let userId = freshUser ()
-    let expense = Storage.insertExpense userId (mkDto 10m "Food" "KFC" (DateTime(2026, 6, 1, 2, 0, 0)))
+    let expense = Storage.insertExpense userId (mkDto 10m "Food" "KFC" (DateTime(2026, 6, 1, 2, 0, 0))) |> ok
     AnomalyEngine.runAll userId |> ignore
     Assert.NotEmpty(Storage.getAnomalies userId) // NIGHT rule fired
     Assert.True(Storage.deleteExpense userId expense.Id)
-    Assert.Empty(Storage.getAllExpenses userId)
+    Assert.Empty(Storage.getExpenseHistory userId)
     Assert.Empty(Storage.getAnomalies userId)
 
 [<Fact>]
@@ -280,8 +280,8 @@ let ``resolved anomalies are never resurrected by a re-run`` () =
 [<Fact>]
 let ``budgets upsert and delete`` () =
     let userId = freshUser ()
-    Storage.setBudget userId "Food" "USD" 100m
-    Storage.setBudget userId "Food" "USD" 250m
+    Assert.True(Storage.setBudget userId "Food" "USD" 100m)
+    Assert.True(Storage.setBudget userId "Food" "USD" 250m)
     let budget = Assert.Single(Storage.getBudgets userId)
     Assert.Equal(250m, budget.LimitAmount)
     Assert.True(Storage.deleteBudget userId "Food" "USD")
@@ -318,8 +318,8 @@ let ``anomaly IDs remain stable across unchanged runs`` () =
 [<Fact>]
 let ``budgets and filters keep currencies separate and search wildcards literal`` () =
     let userId = freshUser ()
-    Storage.setBudget userId "Food" "RON" 200m
-    Storage.setBudget userId "Food" "EUR" 50m
+    Assert.True(Storage.setBudget userId "Food" "RON" 200m)
+    Assert.True(Storage.setBudget userId "Food" "EUR" 50m)
     Assert.Equal(2,(Storage.getBudgets userId).Length)
     Storage.deleteBudget userId "Food" "EUR" |> ignore
     Assert.Equal("RON",(Assert.Single(Storage.getBudgets userId)).Currency)
@@ -364,7 +364,7 @@ let ``demo seeding is atomic and refuses a second import`` () =
     let expenses = DemoData.generate userId DateTime.UtcNow
     Assert.Equal(Some expenses.Length,Storage.seedDemo userId expenses DemoData.budgets)
     Assert.Equal(None,Storage.seedDemo userId expenses DemoData.budgets)
-    Assert.Equal(expenses.Length,(Storage.getAllExpenses userId).Length)
+    Assert.Equal(expenses.Length,(Storage.getExpenseHistory userId).Length)
     Assert.Equal(DemoData.budgets.Length,(Storage.getBudgets userId).Length)
 
 [<Fact>]
@@ -395,7 +395,7 @@ let ``CSharp snapshots are tenant isolated encrypted and never create expenses``
     Assert.Throws<System.Security.Cryptography.CryptographicException>(fun () -> Microsoft.AspNetCore.DataProtection.DataProtectionCommonExtensions.Unprotect(wrongOwnerProtector,cipher) |> ignore) |> ignore
     Assert.Single(Storage.getPlannedSubscriptions alice) |> ignore
     Assert.Empty(Storage.getPlannedSubscriptions bob)
-    Assert.Empty(Storage.getAllExpenses alice)
+    Assert.Empty(Storage.getExpenseHistory alice)
     Assert.True((Storage.getCSharpConnection bob).IsNone)
     Storage.saveCSharpSnapshot alice cipher { snapshot with Subscriptions=[{ source with Cost=150m }] } now
     Assert.Single(Storage.getIntegrationPriceAlerts alice) |> ignore
@@ -410,3 +410,74 @@ let ``CSharp snapshots are tenant isolated encrypted and never create expenses``
     Assert.Empty(Storage.getPlannedSubscriptions alice)
     Assert.Empty(Storage.getIntegrationPriceAlerts alice)
     Assert.True((Storage.getCSharpConnection alice).IsNone)
+
+let private withQuota limit test =
+    let previous = Storage.maxExpensesPerUser
+    Storage.maxExpensesPerUser <- limit
+    try test () finally Storage.maxExpensesPerUser <- previous
+
+let private many n = [ for i in 1 .. n -> mkDto (decimal i) "Food" (sprintf "M%d" i) (DateTime(2026, 6, 1).AddDays(float i)) ]
+
+[<Fact>]
+let ``an account stops at its quota and other accounts continue`` () =
+    withQuota 5 (fun () ->
+        let full, other = freshUser (), freshUser ()
+        Assert.Equal(Ok 5, Storage.insertExpenses full (many 5))
+        Assert.True(Result.isError (Storage.insertExpense full (List.head (many 1))))
+        Assert.True(Result.isOk (Storage.insertExpense other (List.head (many 1)))))
+
+[<Fact>]
+let ``a batch that does not fit adds nothing`` () =
+    withQuota 5 (fun () ->
+        let user = freshUser ()
+        Assert.True(Result.isError (Storage.insertExpenses user (many 6)))
+        Assert.Empty(Storage.getExpenseHistory user))
+
+[<Fact>]
+let ``concurrent inserts share one quota`` () =
+    withQuota 10 (fun () ->
+        let user = freshUser ()
+        let results = Array.Parallel.init 30 (fun _ -> Storage.insertExpense user (List.head (many 1)))
+        Assert.Equal(10, results |> Array.filter Result.isOk |> Array.length)
+        Assert.Equal(10, (Storage.getExpenseHistory user).Length))
+
+[<Fact>]
+let ``an account above a lowered quota keeps its rows and can still edit and delete`` () =
+    let user = freshUser ()
+    Storage.insertExpenses user (many 8) |> ignore
+    withQuota 5 (fun () ->
+        let rows = Storage.getExpenseHistory user
+        Assert.Equal(8, rows.Length)
+        Assert.True(Storage.updateExpense user rows.Head.Id (mkDto 1m "Food" "Edited" (DateTime(2026, 6, 1))))
+        Assert.True(Storage.deleteExpense user rows.Head.Id))
+
+[<Fact>]
+let ``an import that exceeds the quota adds nothing and stays available`` () =
+    withQuota 2 (fun () ->
+        let user = freshUser ()
+        let preview = previewImport user (many 3)
+        match ImportWorkflow.commit user preview.batch.id true with
+        | Error (409, _) -> ()
+        | other -> failwithf "Unexpected result %A" other
+        Assert.Empty(Storage.getExpenseHistory user)
+        Assert.True(Result.isOk (ImportWorkflow.getPreview user preview.batch.id)))
+
+[<Fact>]
+let ``budgets are bounded and existing ones can still change`` () =
+    let user = freshUser ()
+    for i in 1 .. Storage.MaxBudgetsPerUser do
+        Assert.True(Storage.setBudget user (sprintf "C%d" i) "RON" 10m)
+    Assert.False(Storage.setBudget user "One more" "RON" 10m)
+    Assert.True(Storage.setBudget user "C1" "RON" 20m)
+    Assert.Equal(Storage.MaxBudgetsPerUser, (Storage.getBudgets user).Length)
+
+[<Fact>]
+let ``a repeated detection run keeps the stored findings unchanged`` () =
+    let user = freshUser ()
+    for hour in 1 .. 3 do
+        Storage.insertExpense user (mkDto 10m "Food" "KFC" (DateTime(2026, 6, hour, hour, 0, 0))) |> ignore
+    Assert.Equal(3, AnomalyEngine.runAll user)
+    let first = Storage.getAnomalies user
+    Assert.Equal(3, AnomalyEngine.runAll user)
+    Assert.Equal<Anomaly list>(first, Storage.getAnomalies user)
+    Assert.Equal(3, (Storage.getOpenAnomalyExpenseIds user).Length)

@@ -71,12 +71,14 @@ module Insights =
           Upcoming = active |> List.sortBy (fun r -> r.NextExpectedDate) }
 
     let get userId currencyOpt =
-        let expenses = Storage.getAllExpenses userId
+        let expenses = Storage.getExpenseHistory userId
         let planning = CSharpIntegration.view userId currencyOpt
         let currency = planning.Summary.Currency
         let result = compute DateTime.UtcNow currency expenses
         let floor = result.SpentToDate + planning.Summary.RemainingThisMonth
-        { result with PlannedRemainingThisMonth=planning.Summary.RemainingThisMonth
+        // The history has no descriptions; read the one row that is shown in full.
+        { result with LargestExpense=(result.LargestExpense |> Option.bind (fun e -> Storage.getExpenseById userId e.Id))
+                      PlannedRemainingThisMonth=planning.Summary.RemainingThisMonth
                       PlannedMonthlyEquivalent=planning.Summary.MonthlyEquivalent
                       ExpectedMinimumMonthTotal=floor
                       ProjectedTotal=max result.ProjectedTotal floor
