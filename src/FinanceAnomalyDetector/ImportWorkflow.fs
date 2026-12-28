@@ -124,7 +124,9 @@ module ImportWorkflow =
         | Some batch ->
             let rows = loadRows conn tx batchId |> markDuplicates (existingKeys conn tx userId)
             let selected = rows |> List.filter (fun r -> r.Expense.IsSome && (not skipDuplicates || r.Status<>"duplicate"))
+            let quota = Storage.quotaError conn tx userId selected.Length
             if selected.IsEmpty then Error (409,"No new valid expenses remain. Review the duplicate option or upload another file.")
+            elif quota.IsSome then Error (409,quota.Value)
             else
                 for row in selected do
                     let e = row.Expense.Value

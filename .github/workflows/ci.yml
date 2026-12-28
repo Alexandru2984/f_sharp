@@ -51,6 +51,7 @@ jobs:
         run: |
           python3 scripts/http_smoke.py src/FinanceAnomalyDetector/bin/Release/net10.0/FinanceAnomalyDetector.dll
           python3 scripts/import_smoke.py src/FinanceAnomalyDetector/bin/Release/net10.0/FinanceAnomalyDetector.dll
+          python3 scripts/limits_smoke.py src/FinanceAnomalyDetector/bin/Release/net10.0/FinanceAnomalyDetector.dll
       - name: Install locked development tools
         run: npm ci --ignore-scripts
       - name: JavaScript, OpenAPI and public metadata

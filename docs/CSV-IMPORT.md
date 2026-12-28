@@ -6,6 +6,11 @@ are detected or selected explicitly. Date and amount formats are explicit; arbit
 column names and order can be mapped. Currency/category defaults apply to empty or
 unmapped optional fields. ISO timestamps from Finance exports retain their time.
 
+An account holds at most `MAX_EXPENSES_PER_USER` expenses (50,000 by default). An
+import that does not fit is refused as a whole with HTTP 409 and stays available as
+a preview; nothing is truncated. Accounts already above a lowered limit keep every
+row and can still view, edit, export and delete them.
+
 Choose whether positive or negative values represent expenses. Zero and the opposite
 direction are ignored; credit/income rows are never silently converted to expenses.
 Grouping must be well formed; decimal comma/dot, grouped spaces, up to eight fractional

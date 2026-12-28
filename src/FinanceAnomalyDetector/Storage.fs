@@ -159,6 +159,19 @@ module Storage =
             """, transaction = tx) |> ignore
             tx.Commit()
 
+    /// Rows one account may hold. Existing rows stay available when the limit is lowered.
+    let mutable maxExpensesPerUser = 50000
+
+    [<Literal>]
+    let MaxBudgetsPerUser = 500
+
+    /// The reason why `adding` more rows do not fit, or None. Transactions take
+    /// the write lock first, so concurrent requests cannot share one allowance.
+    let quotaError (conn: SqliteConnection) (tx: SqliteTransaction) userId adding =
+        let held = conn.QuerySingle<int>("SELECT COUNT(*) FROM Expenses WHERE UserId=@UserId", {| UserId = userId |}, tx)
+        if held + adding <= maxExpensesPerUser then None
+        else Some (sprintf "This account holds %d of at most %d expenses, so %d more do not fit. Nothing was added." held maxExpensesPerUser adding)
+
     let private insertExpenseSql = """
         INSERT INTO Expenses (UserId, Amount, Currency, Category, Merchant, Description, Date, CreatedAt)
         VALUES (@UserId, @Amount, @Currency, @Category, @Merchant, @Description, @Date, @CreatedAt);
@@ -167,28 +180,37 @@ module Storage =
 
     let insertExpense userId (expense: ExpenseDto) =
         use conn = new SqliteConnection(connectionString)
-        let now = DateTime.UtcNow
-        let id = conn.QuerySingle<int>(insertExpenseSql, {| UserId = userId; Amount = expense.Amount; Currency = expense.Currency; Category = expense.Category; Merchant = expense.Merchant; Description = expense.Description; Date = expense.Date; CreatedAt = now |})
-        { Id = id
-          UserId = userId
-          Amount = expense.Amount
-          Currency = expense.Currency
-          Category = expense.Category
-          Merchant = expense.Merchant
-          Description = expense.Description
-          Date = expense.Date
-          CreatedAt = now }
+        conn.Open()
+        use tx = conn.BeginTransaction()
+        match quotaError conn tx userId 1 with
+        | Some message -> Error message
+        | None ->
+            let now = DateTime.UtcNow
+            let id = conn.QuerySingle<int>(insertExpenseSql, {| UserId = userId; Amount = expense.Amount; Currency = expense.Currency; Category = expense.Category; Merchant = expense.Merchant; Description = expense.Description; Date = expense.Date; CreatedAt = now |}, tx)
+            tx.Commit()
+            Ok { Id = id
+                 UserId = userId
+                 Amount = expense.Amount
+                 Currency = expense.Currency
+                 Category = expense.Category
+                 Merchant = expense.Merchant
+                 Description = expense.Description
+                 Date = expense.Date
+                 CreatedAt = now }
 
-    /// Inserts a batch of expenses inside a single transaction; returns the row count.
+    /// Inserts a whole batch or nothing; returns the row count.
     let insertExpenses userId (expenses: ExpenseDto list) =
         use conn = new SqliteConnection(connectionString)
         conn.Open()
         use tx = conn.BeginTransaction()
-        let now = DateTime.UtcNow
-        for e in expenses do
-            conn.Execute(insertExpenseSql, {| UserId = userId; Amount = e.Amount; Currency = e.Currency; Category = e.Category; Merchant = e.Merchant; Description = e.Description; Date = e.Date; CreatedAt = now |}, tx) |> ignore
-        tx.Commit()
-        expenses.Length
+        match quotaError conn tx userId expenses.Length with
+        | Some message -> Error message
+        | None ->
+            let now = DateTime.UtcNow
+            for e in expenses do
+                conn.Execute(insertExpenseSql, {| UserId = userId; Amount = e.Amount; Currency = e.Currency; Category = e.Category; Merchant = e.Merchant; Description = e.Description; Date = e.Date; CreatedAt = now |}, tx) |> ignore
+            tx.Commit()
+            Ok expenses.Length
 
     /// The empty-account check and seed share one write transaction.
     let seedDemo userId (expenses: ExpenseDto list) (budgets: (string * decimal) list) =
@@ -206,9 +228,23 @@ module Storage =
             tx.Commit()
             Some expenses.Length
 
-    let getAllExpenses userId =
+    /// Each analytics request and detection run holds one account's history in
+    /// memory. At most two do so at a time; the rest wait their turn.
+    let historyGate = new System.Threading.SemaphoreSlim(2, 2)
+
+    /// The user's full history for analytics, without descriptions. Rows are read
+    /// one by one and repeated names are shared, so a full account costs a few
+    /// megabytes instead of a copy of every text.
+    let getExpenseHistory userId =
         use conn = new SqliteConnection(connectionString)
-        conn.Query<Expense>("SELECT * FROM Expenses WHERE UserId = @UserId", {| UserId = userId |}) |> List.ofSeq
+        let names = System.Collections.Generic.Dictionary<string, string>(StringComparer.Ordinal)
+        let shared (name: string) =
+            match names.TryGetValue name with
+            | true, known -> known
+            | _ -> names.Add(name, name); name
+        conn.Query<Expense>("SELECT Id, UserId, Amount, Currency, Category, Merchant, '' AS Description, Date, CreatedAt FROM Expenses WHERE UserId = @UserId", {| UserId = userId |}, buffered = false)
+        |> Seq.map (fun e -> { e with Currency = shared e.Currency; Category = shared e.Category; Merchant = shared e.Merchant })
+        |> List.ofSeq
 
     let getExpenseById userId (id: int) =
         use conn = new SqliteConnection(connectionString)
@@ -250,10 +286,12 @@ module Storage =
         | "amount-asc" -> "CAST(Amount AS NUMERIC) ASC, Id DESC"
         | _ -> "Date DESC, Id DESC"
 
-    let getFilteredExpenses userId (query: ExpenseQuery) =
+    /// Reads the matching rows one by one, for exports of any size.
+    let streamFilteredExpenses userId (query: ExpenseQuery) = seq {
         use conn = new SqliteConnection(connectionString)
         let whereClause, parameters = expenseFilter userId query
-        conn.Query<Expense>(sprintf "SELECT * FROM Expenses %s ORDER BY %s" whereClause (expenseOrder query.Sort), parameters) |> List.ofSeq
+        yield! conn.Query<Expense>(sprintf "SELECT * FROM Expenses %s ORDER BY %s" whereClause (expenseOrder query.Sort), parameters, buffered = false)
+    }
 
     let queryExpenses userId (query: ExpenseQuery) =
         use conn = new SqliteConnection(connectionString)
@@ -304,14 +342,25 @@ module Storage =
         |> List.ofSeq
 
     /// Synchronize findings atomically, preserving IDs and concurrent dismissals.
+    /// Only differences are written, so a rerun does not hold the write lock for long.
     let replaceUnresolvedAnomalies userId (anomalies: Anomaly list) =
         use conn = new SqliteConnection(connectionString)
         conn.Open()
         use tx = conn.BeginTransaction()
-        conn.Execute("CREATE TEMP TABLE FreshKeys (ExpenseId INTEGER, RuleCode TEXT, PRIMARY KEY(ExpenseId, RuleCode))", transaction = tx) |> ignore
-        for anomaly in anomalies do
+        let pending = System.Collections.Generic.Dictionary<struct (int * string), Anomaly>()
+        for anomaly in anomalies do pending.[struct (anomaly.ExpenseId, anomaly.RuleCode)] <- anomaly
+        let outdated = ResizeArray<int>()
+        for known in conn.Query<Anomaly>("SELECT * FROM Anomalies WHERE UserId=@UserId AND IsResolved=0", {| UserId = userId |}, tx, buffered = false) do
+            let key = struct (known.ExpenseId, known.RuleCode)
+            match pending.TryGetValue key with
+            | true, fresh ->
+                if known.Score = fresh.Score && known.Severity = fresh.Severity && known.Reason = fresh.Reason && known.Recommendation = fresh.Recommendation then
+                    pending.Remove key |> ignore
+            | _ -> outdated.Add known.Id
+        for id in outdated do
+            conn.Execute("DELETE FROM Anomalies WHERE Id=@Id", {| Id = id |}, tx) |> ignore
+        for anomaly in pending.Values do
             let parameters = {| anomaly with UserId = userId |}
-            conn.Execute("INSERT OR IGNORE INTO FreshKeys VALUES (@ExpenseId, @RuleCode)", parameters, tx) |> ignore
             conn.Execute("""
                 UPDATE Anomalies SET Score=@Score, Severity=@Severity, Reason=@Reason, Recommendation=@Recommendation
                 WHERE UserId=@UserId AND ExpenseId=@ExpenseId AND RuleCode=@RuleCode AND IsResolved=0;
@@ -321,10 +370,6 @@ module Storage =
                 AND NOT EXISTS (SELECT 1 FROM Anomalies WHERE UserId=@UserId AND ExpenseId=@ExpenseId
                     AND (RuleCode=@RuleCode OR (RuleCode='LEGACY' AND IsResolved=1)));
             """, parameters, tx) |> ignore
-        conn.Execute("""DELETE FROM Anomalies WHERE UserId=@UserId AND IsResolved=0
-            AND NOT EXISTS (SELECT 1 FROM FreshKeys k WHERE k.ExpenseId=Anomalies.ExpenseId AND k.RuleCode=Anomalies.RuleCode)""",
-            {| UserId = userId |}, tx) |> ignore
-        conn.Execute("DROP TABLE FreshKeys", transaction = tx) |> ignore
         tx.Commit()
 
     let resolveAnomaly userId (id: int) =
@@ -336,14 +381,20 @@ module Storage =
         use conn = new SqliteConnection(connectionString)
         conn.Query<Anomaly>("SELECT * FROM Anomalies WHERE UserId = @UserId AND IsResolved = 0 ORDER BY DetectedAt DESC LIMIT 100", {| UserId = userId |}) |> List.ofSeq
 
-    let getAllOpenAnomalies userId =
+    /// The expense of every open anomaly, once per anomaly.
+    let getOpenAnomalyExpenseIds userId =
         use conn = new SqliteConnection(connectionString)
-        conn.Query<Anomaly>("SELECT * FROM Anomalies WHERE UserId=@UserId AND IsResolved=0", {| UserId=userId |}) |> List.ofSeq
+        conn.Query<int>("SELECT ExpenseId FROM Anomalies WHERE UserId=@UserId AND IsResolved=0", {| UserId=userId |}) |> List.ofSeq
 
     let setBudget userId (category: string) (currency: string) (limit: decimal) =
         use conn = new SqliteConnection(connectionString)
-        let sql = "INSERT INTO Budgets (UserId, Category, Currency, LimitAmount) VALUES (@UserId, @Category, @Currency, @LimitAmount) ON CONFLICT(UserId, Category, Currency) DO UPDATE SET LimitAmount=excluded.LimitAmount"
-        conn.Execute(sql, {| UserId = userId; Category = category; Currency = currency; LimitAmount = limit |}) |> ignore
+        let sql = """
+            INSERT INTO Budgets (UserId, Category, Currency, LimitAmount)
+            SELECT @UserId, @Category, @Currency, @LimitAmount
+            WHERE (SELECT COUNT(*) FROM Budgets WHERE UserId=@UserId) < @Max
+                OR EXISTS (SELECT 1 FROM Budgets WHERE UserId=@UserId AND Category=@Category AND Currency=@Currency)
+            ON CONFLICT(UserId, Category, Currency) DO UPDATE SET LimitAmount=excluded.LimitAmount"""
+        conn.Execute(sql, {| UserId = userId; Category = category; Currency = currency; LimitAmount = limit; Max = MaxBudgetsPerUser |}) > 0
 
     let deleteBudget userId (category: string) (currency: string) =
         use conn = new SqliteConnection(connectionString)

@@ -34,7 +34,7 @@ module Stats =
 
     /// Money aggregates are computed for a single currency; the anomaly
     /// signal (count, riskiest category) stays global since risk is not a sum.
-    let computeDashboardStats (now: DateTime) (currency: string) (expenses: Expense list) (anomalies: Anomaly list) =
+    let computeDashboardStats (now: DateTime) (currency: string) (expenses: Expense list) (anomalyExpenseIds: int list) =
         let money = expenses |> List.filter (fun e -> e.Currency = currency)
         let total = money |> List.sumBy (fun e -> e.Amount)
 
@@ -48,7 +48,7 @@ module Stats =
 
         let highestRiskCat =
             let expenseCategories = expenses |> List.map (fun e -> e.Id,e.Category) |> Map.ofList
-            let anomalyExpenses = anomalies |> List.choose (fun a -> Map.tryFind a.ExpenseId expenseCategories)
+            let anomalyExpenses = anomalyExpenseIds |> List.choose (fun id -> Map.tryFind id expenseCategories)
             if anomalyExpenses.IsEmpty then "None"
             else
                 anomalyExpenses
@@ -61,7 +61,7 @@ module Stats =
           TotalExpenses = total
           CurrentMonthSpending = currentMonthSpending
           AverageMonthlySpending = avgMonthly
-          AnomalyCount = anomalies.Length
+          AnomalyCount = anomalyExpenseIds.Length
           HighestRiskCategory = highestRiskCat }
 
     let computeCategoryBreakdown (expenses: Expense list) =
@@ -113,7 +113,7 @@ module Stats =
     }
 
     /// Detailed report for one calendar month ("yyyy-MM") in one currency.
-    let computeMonthlyReport (month: string) (currency: string) (allExpenses: Expense list) (anomalies: Anomaly list) =
+    let computeMonthlyReport (month: string) (currency: string) (allExpenses: Expense list) (anomalyExpenseIds: int list) =
         let expenses = allExpenses |> List.filter (fun e -> e.Currency = currency)
         let inMonth (e: Expense) = e.Date.ToString("yyyy-MM") = month
         let monthExpenses = expenses |> List.filter inMonth
@@ -150,7 +150,7 @@ module Stats =
             |> List.truncate 5
 
         let monthExpenseIds = monthExpenses |> List.map (fun e -> e.Id) |> Set.ofList
-        let anomalyCount = anomalies |> List.filter (fun a -> Set.contains a.ExpenseId monthExpenseIds) |> List.length
+        let anomalyCount = anomalyExpenseIds |> List.filter (fun id -> Set.contains id monthExpenseIds) |> List.length
 
         { Month = month
           Currency = currency
@@ -173,25 +173,25 @@ module Stats =
         expenses |> List.filter (fun e -> e.Currency = currency)
 
     let getCurrencies userId =
-        computeCurrencies (Storage.getAllExpenses userId)
+        computeCurrencies (Storage.getExpenseHistory userId)
 
     let getDashboardStats userId currencyOpt =
-        let expenses = Storage.getAllExpenses userId
-        computeDashboardStats DateTime.UtcNow (resolveCurrency currencyOpt expenses) expenses (Storage.getAllOpenAnomalies userId)
+        let expenses = Storage.getExpenseHistory userId
+        computeDashboardStats DateTime.UtcNow (resolveCurrency currencyOpt expenses) expenses (Storage.getOpenAnomalyExpenseIds userId)
 
     let getCategoryBreakdown userId currencyOpt =
-        let expenses = Storage.getAllExpenses userId
+        let expenses = Storage.getExpenseHistory userId
         computeCategoryBreakdown (inCurrency (resolveCurrency currencyOpt expenses) expenses)
 
     let getMonthlyTrends userId currencyOpt =
-        let expenses = Storage.getAllExpenses userId
+        let expenses = Storage.getExpenseHistory userId
         computeMonthlyTrends (inCurrency (resolveCurrency currencyOpt expenses) expenses)
 
     let getBudgetStatus userId currencyOpt =
-        let expenses = Storage.getAllExpenses userId
+        let expenses = Storage.getExpenseHistory userId
         let currency = resolveCurrency currencyOpt expenses
         computeBudgetStatus DateTime.UtcNow (Storage.getBudgets userId |> List.filter (fun b -> b.Currency = currency)) (inCurrency currency expenses)
 
     let getMonthlyReport userId (month: string) currencyOpt =
-        let expenses = Storage.getAllExpenses userId
-        computeMonthlyReport month (resolveCurrency currencyOpt expenses) expenses (Storage.getAllOpenAnomalies userId)
+        let expenses = Storage.getExpenseHistory userId
+        computeMonthlyReport month (resolveCurrency currencyOpt expenses) expenses (Storage.getOpenAnomalyExpenseIds userId)

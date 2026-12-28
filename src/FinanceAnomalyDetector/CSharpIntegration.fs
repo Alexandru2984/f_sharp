@@ -130,7 +130,7 @@ module CSharpIntegration =
 
     let view userId currencyOpt =
         let subscriptions = Storage.getPlannedSubscriptions userId
-        let expenses = Storage.getAllExpenses userId
+        let expenses = Storage.getExpenseHistory userId
         let connection = Storage.getCSharpConnection userId
         let currency = resolveCurrency currencyOpt subscriptions expenses
         let state = connection |> Option.map(fun c -> if c.TokenExpiresAt<=DateTime.UtcNow then "token-expired" else c.Status) |> Option.defaultValue "disconnected"

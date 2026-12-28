@@ -170,6 +170,8 @@ paths:
           description: Created expense
         '400':
           description: Validation errors
+        '409':
+          description: The account has reached its expense quota; nothing was added
   /api/expenses/{id}:
     put:
       summary: Update an owned expense (triggers background detection)
