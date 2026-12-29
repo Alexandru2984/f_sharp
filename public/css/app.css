@@ -202,6 +202,7 @@ tbody th small, td small { display: block; }
 .reveal input { padding-right: 4.5rem; }
 .reveal button { position: absolute; right: .25rem; top: 0; height: 100%; padding-inline: .625rem; border: 0; background: none; font-size: .9375rem; font-weight: 600; text-decoration: underline; }
 .switch { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid var(--control); border-radius: 6px; overflow: hidden; }
+.aside + .switch, form + .switch { margin-top: 1.5rem; }
 .switch button { min-height: 2.75rem; border: 0; background: none; font-weight: 600; }
 .switch button[aria-pressed='true'] { background: var(--ink); color: var(--paper); }
 .switch button:focus-visible { outline-offset: -3px; }
@@ -242,13 +243,13 @@ tbody th small, td small { display: block; }
 .drop:is(:hover, .over, :focus-within) { background: var(--tray); border-color: var(--ink); }
 .drop input { width: auto; max-width: 100%; margin-top: 1rem; border: 0; background: none; }
 input[type='file']::file-selector-button { min-height: 2.375rem; margin-right: .75rem; padding: .25rem .875rem; border: 1.5px solid var(--ink); border-radius: 6px; background: var(--paper); color: var(--ink); font: inherit; font-weight: 650; cursor: pointer; }
-.page legend { margin: 1.5rem 0 .5rem; font-weight: 700; }
+[data-step="columns"] fieldset { margin-top: 1.5rem; } .page legend { margin-bottom: .5rem; padding: 0; font-weight: 700; }
 #csv-wizard h2 { margin: 1.75rem 0 .5rem; }
 .counts { display: flex; flex-wrap: wrap; gap: .75rem 2rem; margin-block: 1.25rem; }
 .counts strong { display: block; font-size: 1.75rem; line-height: 1.1; }
 .selected { margin-top: .75rem; font-size: 1.125rem; }
 .is-invalid td:nth-child(2) { color: var(--red); }
-#csv-rows :is(td, th) { text-align: left; } #csv-rows :is(td, th):last-child { text-align: right; white-space: nowrap; }
+#csv-rows :is(td, th), .sample-rows :is(td, th) { text-align: left; } #csv-rows :is(td, th):last-child { text-align: right; white-space: nowrap; }
 
 /* Sensitivity of the checks */
 .check-setting { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .25rem 1rem; padding-block: 1.125rem; border-top: 1px solid var(--line); }

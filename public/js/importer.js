@@ -53,7 +53,7 @@ function matchColumns({ file, found, options }) {
                 ${choice('expenseSign', t`Money you spent is`, [['positive', t`a positive amount`], ['negative', t`a negative amount`]])}
                 <label>Currency if missing<select name="defaultCurrency">${currencyOptions(options.defaultCurrency)}</select></label>
                 <label>Category if missing<input name="defaultCategory" required maxlength="100" value="${options.defaultCategory}"></label></div></fieldset>
-            <h2>First rows of the file</h2><div class="scroll" tabindex="0" role="region" aria-label="First rows of the file"><table><thead><tr>${found.headers.map((h, i) => html`<th scope="col">${h || t`Column ${i + 1}`}</th>`)}</tr></thead><tbody>${found.sample.map(row => html`<tr>${row.map(cell => html`<td>${cell}</td>`)}</tr>`)}</tbody></table></div>
+            <h2>First rows of the file</h2><div class="scroll" tabindex="0" role="region" aria-label="First rows of the file"><table class="sample-rows"><thead><tr>${found.headers.map((h, i) => html`<th scope="col">${h || t`Column ${i + 1}`}</th>`)}</tr></thead><tbody>${found.sample.map(row => html`<tr>${row.map(cell => html`<td>${cell}</td>`)}</tr>`)}</tbody></table></div>
             ${formProblem}<div class="actions"><button type="submit" class="button">Review the rows</button><button type="button" class="button plain" data-restart>Choose another file</button></div></form>`;
 }
 

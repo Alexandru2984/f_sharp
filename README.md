@@ -53,7 +53,9 @@ The rules are explained for users at [`/how-it-works`](public/how-it-works.html)
 
 ### Interface
 
-In English and Romanian: the browser decides at first, and the choice in Settings or on the sign-in page stays. Works from 320 px up, in light and dark, with a keyboard (`N` adds an expense, `/` or `Ctrl K` searches, and
+In English and Romanian: the browser decides at first, and the choice in Settings or on the sign-in page stays.
+
+Works from 320 px up, in light and dark, with a keyboard (`N` adds an expense, `/` or `Ctrl K` searches, and
 `12.50 lidl` in the search box is an expense) and with a screen reader. WCAG 2.2 AA rules are checked automatically
 on every page and in both themes.
 
