@@ -426,6 +426,12 @@ paths:
   /api/demo-data:
     post:
       summary: Fill an empty account with eight months of sample data
+      parameters:
+        - name: Accept-Language
+          in: header
+          description: '`ro` gives Romanian categories and amounts in RON'
+          schema:
+            type: string
       responses:
         '200':
           description: '{ expenses, budgets, anomalies }'
@@ -711,6 +717,12 @@ paths:
     post:
       summary: Open a private demo with sample data
       security: []
+      parameters:
+        - name: Accept-Language
+          in: header
+          description: '`ro` gives Romanian categories and amounts in RON'
+          schema:
+            type: string
       requestBody:
         required: true
         content:

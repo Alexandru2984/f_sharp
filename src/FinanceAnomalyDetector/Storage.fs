@@ -317,7 +317,7 @@ module Storage =
             for e in expenses do
                 conn.Execute(insertExpenseSql, {| UserId=userId; Amount=e.Amount; Currency=e.Currency; Category=e.Category; Merchant=e.Merchant; Description=e.Description; Date=e.Date; CreatedAt=now |}, tx) |> ignore
             for category, limit in budgets do
-                conn.Execute("INSERT OR IGNORE INTO Budgets(UserId,Category,Currency,LimitAmount) VALUES(@UserId,@Category,'USD',@Limit)", {| UserId=userId; Category=category; Limit=limit |}, tx) |> ignore
+                conn.Execute("INSERT OR IGNORE INTO Budgets(UserId,Category,Currency,LimitAmount) VALUES(@UserId,@Category,@Currency,@Limit)", {| UserId=userId; Category=category; Currency=expenses.Head.Currency; Limit=limit |}, tx) |> ignore
             tx.Commit()
             Some expenses.Length
 

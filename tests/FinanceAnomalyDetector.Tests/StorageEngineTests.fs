@@ -492,6 +492,20 @@ let ``every table with account data is covered by export and deletion`` () =
         conn.Query<string>("SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) c ON c.name='UserId' WHERE m.type='table'") |> Set.ofSeq
     Assert.Equal<Set<string>>(tables, Set.ofList Storage.accountTables)
 
+[<Fact>]
+let ``Romanian sample data has every text translated and gives the same findings`` () =
+    let english, romanian = freshUser (), freshUser ()
+    Assert.Equal(DemoData.load english, DemoData.loadIn true romanian)
+    let used user = Storage.getExpenseHistory user |> List.map (fun e -> e.Category, e.Currency) |> Set.ofList
+    Assert.Empty(Set.intersect (Set.map fst (used english)) (Set.map fst (used romanian)) |> Set.remove "Transport")
+    Assert.Equal<Set<string>>(set [ "RON"; "EUR" ], used romanian |> Set.map snd)
+    Assert.All(Storage.getBudgets romanian, fun b -> Assert.True(b.Currency = "RON" && Set.contains (b.Category, "RON") (used romanian)))
+    runAll english |> ignore
+    runAll romanian |> ignore
+    let rules user = Storage.getAnomalyViews user false |> List.map (fun a -> a.RuleCode) |> Set.ofList
+    // The amounts vary a little with the account, so only the kinds of finding are the same.
+    Assert.Equal<Set<string>>(rules english, rules romanian)
+
 let private filledUser () =
     let user = freshUser ()
     DemoData.load user |> ignore

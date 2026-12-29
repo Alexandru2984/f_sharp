@@ -1,14 +1,15 @@
 // Bringing in a bank statement: read the columns, review every row, then save.
-import { $, ApiError, api, attempt, clock, confirmDialog, dateTime, fill, formProblem, handleForm, html, isoDate, moneyText, plural, post, remove, saveFile, shortDate, toast } from './core.js';
+import { $, ApiError, api, attempt, clock, confirmDialog, dateTime, fill, formProblem, handleForm, html, isoDate, moneyText, post, remove, saveFile, shortDate, toast } from './core.js';
 import { currencyOptions, dataChanged, defaultCurrency, pageHead } from './shared.js';
+import { fromServer, plural, t } from './i18n.js';
 
-const columns = [['date', 'Date', true], ['amount', 'Amount', true], ['merchant', 'Merchant'], ['currency', 'Currency'], ['category', 'Category'], ['description', 'Note']];
+const columns = [['date', t`Date`, true], ['amount', t`Amount`, true], ['merchant', t`Merchant`], ['currency', t`Currency`], ['category', t`Category`], ['description', t`Note`]];
 const aliases = {
     date: ['date', 'data', 'bookingdate', 'transactiondate', 'completeddate', 'datatranzactiei'], amount: ['amount', 'suma', 'valoare', 'value', 'debit'],
     currency: ['currency', 'moneda', 'ccy', 'valuta'], category: ['category', 'categorie'],
     merchant: ['merchant', 'payee', 'magazin', 'beneficiar', 'comerciant', 'name', 'counterparty'], description: ['description', 'descriere', 'details', 'detalii', 'reference', 'note']
 };
-const dateFormats = [['iso', '2026-11-03'], ['dd/MM/yyyy', '03/11/2026, day first'], ['MM/dd/yyyy', '11/03/2026, month first'], ['dd.MM.yyyy', '03.11.2026']];
+const dateFormats = [['iso', '2026-11-03'], ['dd/MM/yyyy', t`03/11/2026, day first`], ['MM/dd/yyyy', t`11/03/2026, month first`], ['dd.MM.yyyy', '03.11.2026']];
 
 // The file and its preview live in memory only, never in browser storage.
 let draft = null, timer = 0;
@@ -32,7 +33,7 @@ function guess({ headers, sample }) {
             : dates.some(d => d.includes('/')) ? (parts.some(p => p[1] > 12) ? 'MM/dd/yyyy' : 'dd/MM/yyyy') : 'iso',
         decimalSeparator: sums.some(s => /,\d{1,2}$/.test(s)) ? ',' : '.',
         expenseSign: sums.length && sums.filter(s => s.startsWith('-')).length * 2 >= sums.length ? 'negative' : 'positive',
-        defaultCurrency: defaultCurrency(), defaultCategory: 'Imported'
+        defaultCurrency: defaultCurrency(), defaultCategory: t`Imported`
     };
 }
 
@@ -45,22 +46,22 @@ const option = (value, label, selected) => html`<option value="${value}" ${value
 
 function matchColumns({ file, found, options }) {
     const choice = (name, label, values) => html`<label>${label}<select name="${name}">${values.map(([value, text]) => option(value, text, options[name]))}</select></label>`;
-    return html`<p class="lead"><strong>${file.name}</strong> has ${plural(found.totalRows, 'row')}. ${found.remembered ? 'These are the settings you used for this layout last time.' : 'Check that the columns are matched correctly.'}</p>
-        <form data-step="columns"><fieldset><legend>Columns</legend><div class="filter-grid">${columns.map(([key, label, required]) => html`<label>${label}${required && ' (required)'}<select name="${key}">
-                ${option(-1, required ? 'Choose a column' : 'Not in this file', options.columns[key])}${found.headers.map((h, i) => option(i, h || `Column ${i + 1}`, options.columns[key]))}</select></label>`)}</div></fieldset>
-            <fieldset><legend>How to read them</legend><div class="filter-grid">${choice('dateFormat', 'Dates look like', dateFormats)}${choice('decimalSeparator', 'Amounts look like', [['.', '1,234.56'], [',', '1.234,56']])}
-                ${choice('expenseSign', 'Money you spent is', [['positive', 'a positive amount'], ['negative', 'a negative amount']])}
+    return html`<p class="lead"><strong>${file.name}</strong> has ${plural(found.totalRows, 'row')}. ${found.remembered ? t`These are the settings you used for this layout last time.` : t`Check that the columns are matched correctly.`}</p>
+        <form data-step="columns"><fieldset><legend>Columns</legend><div class="filter-grid">${columns.map(([key, label, required]) => html`<label>${label}${required && t` (required)`}<select name="${key}">
+                ${option(-1, required ? t`Choose a column` : t`Not in this file`, options.columns[key])}${found.headers.map((h, i) => option(i, h || t`Column ${i + 1}`, options.columns[key]))}</select></label>`)}</div></fieldset>
+            <fieldset><legend>How to read them</legend><div class="filter-grid">${choice('dateFormat', t`Dates look like`, dateFormats)}${choice('decimalSeparator', t`Amounts look like`, [['.', '1,234.56'], [',', '1.234,56']])}
+                ${choice('expenseSign', t`Money you spent is`, [['positive', t`a positive amount`], ['negative', t`a negative amount`]])}
                 <label>Currency if missing<select name="defaultCurrency">${currencyOptions(options.defaultCurrency)}</select></label>
                 <label>Category if missing<input name="defaultCategory" required maxlength="100" value="${options.defaultCategory}"></label></div></fieldset>
-            <h2>First rows of the file</h2><div class="scroll" tabindex="0" role="region" aria-label="First rows of the file"><table><thead><tr>${found.headers.map((h, i) => html`<th scope="col">${h || `Column ${i + 1}`}</th>`)}</tr></thead><tbody>${found.sample.map(row => html`<tr>${row.map(cell => html`<td>${cell}</td>`)}</tr>`)}</tbody></table></div>
+            <h2>First rows of the file</h2><div class="scroll" tabindex="0" role="region" aria-label="First rows of the file"><table class="sample-rows"><thead><tr>${found.headers.map((h, i) => html`<th scope="col">${h || t`Column ${i + 1}`}</th>`)}</tr></thead><tbody>${found.sample.map(row => html`<tr>${row.map(cell => html`<td>${cell}</td>`)}</tr>`)}</tbody></table></div>
             ${formProblem}<div class="actions"><button type="submit" class="button">Review the rows</button><button type="button" class="button plain" data-restart>Choose another file</button></div></form>`;
 }
 
-const statusNames = { ready: 'New', duplicate: 'Possible duplicate', invalid: 'Cannot be read', ignored: 'Not an expense' };
+const statusNames = { ready: t`New`, duplicate: t`Possible duplicate`, invalid: t`Cannot be read`, ignored: t`Not an expense` };
 const rowList = (preview, filter) => {
     const rows = preview.rows.filter(r => filter === 'all' || r.status === filter);
     return html`<table class="stack"><thead><tr><th scope="col">Row</th><th scope="col">Result</th><th scope="col">Expense</th><th scope="col">Amount</th></tr></thead><tbody>${rows.length ? rows.map(r => html`<tr class="is-${r.status}"><th scope="row">${r.rowNumber}</th>
-        <td>${statusNames[r.status]}${r.errors.length > 0 && html`<small>${r.errors.join(' ')}</small>`}</td><td>${r.expense && html`${r.expense.merchant}<small>${shortDate(r.expense.date)}, ${r.expense.category}</small>`}</td><td>${r.expense && moneyText(r.expense.amount, r.expense.currency)}</td></tr>`)
+        <td>${statusNames[r.status]}${r.errors.length > 0 && html`<small>${r.errors.map(fromServer).join(' ')}</small>`}</td><td>${r.expense && html`${r.expense.merchant}<small>${shortDate(r.expense.date)}, ${r.expense.category}</small>`}</td><td>${r.expense && moneyText(r.expense.amount, r.expense.currency)}</td></tr>`)
         : html`<tr><td colspan="4">No such rows.</td></tr>`}</tbody></table>`;
 };
 
@@ -73,25 +74,25 @@ const review = ({ preview: p, file }) => html`<p class="lead">Nothing is saved y
         <p class="selected" id="csv-selection" aria-live="polite">${selection(p, true)}</p>${formProblem}
         <div class="actions"><button type="submit" class="button">Save these expenses</button>${file && html`<button type="button" class="button plain" data-back>Back to the columns</button>`}<button type="button" class="button plain" data-restart>Cancel</button></div>
         <p class="note" id="csv-expiry" role="status"></p></form>
-    <div class="section-head"><h2>Rows</h2><label class="picker">Show<select id="csv-filter">${option('all', 'All')}${Object.entries(statusNames).map(([value, label]) => option(value, label))}</select></label></div>
+    <div class="section-head"><h2>Rows</h2><label class="picker">Show<select id="csv-filter">${option('all', t`All`)}${Object.entries(statusNames).map(([value, label]) => option(value, label))}</select></label></div>
     <div id="csv-rows">${rowList(p, 'all')}</div>${p.batch.validRows + p.batch.invalidRows + p.batch.ignoredRows > p.rows.length && html`<p class="note">Showing the first ${p.displayLimit} rows. The counts cover the whole file.</p>`}`;
 
-const receipt = r => html`<p class="figure">${r.importedRows}</p><p class="lead">${r.importedRows === 1 ? 'expense' : 'expenses'} saved from ${r.fileName}. ${r.skippedDuplicates > 0 && `${plural(r.skippedDuplicates, 'possible duplicate')} left out.`} Every new charge is being checked now.</p>
+const receipt = r => html`<p class="figure">${plural(r.importedRows, 'expense')}</p><p class="lead">saved from ${r.fileName}. ${r.skippedDuplicates > 0 && t`${plural(r.skippedDuplicates, 'possible duplicate')} left out.`} Every new charge is being checked now.</p>
     <div class="actions"><a class="button" href="#overview">See the overview</a><a class="button plain" href="#alerts">See the alerts</a><button type="button" class="button plain" data-restart>Import another file</button></div>`;
 
 const wizard = () => draft?.receipt ? receipt(draft.receipt) : draft?.preview ? review(draft) : draft?.found ? matchColumns(draft) : chooseFile();
 const stage = () => draft?.receipt ? 3 : draft?.preview ? 2 : draft?.found ? 1 : 0;
 
 const historyItem = b => html`<li class="entry"><div class="entry-main"><time datetime="${b.createdAt}">${shortDate(b.createdAt)}</time><span class="entry-name"><strong>${b.fileName}</strong><small>${
-    b.status === 'preview' ? `${plural(b.validRows, 'expense')} waiting for your decision` : b.status === 'undone' ? `Undone: ${b.undoDeletedRows} removed, ${b.undoPreservedRows} edited ones kept`
-        : `${plural(b.importedRows, 'expense')} saved, ${b.skippedDuplicates} left out`}</small></span></div>
+    b.status === 'preview' ? t`${plural(b.validRows, 'expense')} waiting for your decision` : b.status === 'undone' ? t`Undone: ${b.undoDeletedRows} removed, ${b.undoPreservedRows} edited ones kept`
+        : t`${plural(b.importedRows, 'expense')} saved, ${b.skippedDuplicates} left out`}</small></span></div>
     ${b.status === 'preview' ? html`<button type="button" class="text-button" data-resume="${b.id}">Continue</button>` : b.status === 'imported' && html`<button type="button" class="text-button" data-undo="${b.id}">Undo</button>`}</li>`;
 
 export const load = (params, signal) => api('imports', { signal });
 
 export function view(history) {
-    return html`${pageHead('Import a statement')}
-        <ol class="steps">${['Choose a file', 'Match the columns', 'Review and save'].map(name => html`<li>${name}</li>`)}</ol>
+    return html`${pageHead(t`Import a statement`)}
+        <ol class="steps">${[t`Choose a file`, t`Match the columns`, t`Review and save`].map(name => html`<li>${name}</li>`)}</ol>
         <div id="csv-wizard">${wizard()}</div>
         <section><h2>Earlier imports</h2><div id="csv-history">${historyList(history)}</div></section>`;
 }
@@ -117,11 +118,11 @@ export function ready(root, initial) {
     const expiry = () => {
         if (!place.isConnected) return clearInterval(timer);
         const left = Date.parse(draft.preview.batch.expiresAt) - Date.now(), skip = $('[name="skip"]', place).checked;
-        $('#csv-expiry', place).textContent = left > 0 ? `This review is kept until ${clock(new Date(draft.preview.batch.expiresAt))}.` : 'This review has expired. Choose the file again.';
+        $('#csv-expiry', place).textContent = left > 0 ? t`This review is kept until ${clock(new Date(draft.preview.batch.expiresAt))}.` : t`This review has expired. Choose the file again.`;
         $('[type="submit"]', place).disabled = left <= 0 || (skip ? draft.preview.readyRows : draft.preview.batch.validRows) === 0;
     };
     const inspect = async file => {
-        if (file.size > 5 * 1024 * 1024) throw new ApiError(0, { error: 'This file is larger than 5 MB.' });
+        if (file.size > 5 * 1024 * 1024) throw new ApiError(0, { error: t`This file is larger than 5 MB.` });
         const body = new FormData();
         body.append('file', file);
         body.append('delimiter', 'auto');
@@ -145,7 +146,7 @@ export function ready(root, initial) {
         const matching = $('[data-step="columns"]', place);
         if (matching) handleForm(matching, async values => {
             const chosen = Object.fromEntries(columns.map(([key]) => [key, Number(values[key])]));
-            if (chosen.date < 0 || chosen.amount < 0) throw new ApiError(0, { error: 'Choose the date and the amount column.' });
+            if (chosen.date < 0 || chosen.amount < 0) throw new ApiError(0, { error: t`Choose the date and the amount column.` });
             draft.options = { columns: chosen, delimiter: draft.found.delimiter, dateFormat: values.dateFormat, decimalSeparator: values.decimalSeparator,
                 expenseSign: values.expenseSign, defaultCurrency: values.defaultCurrency, defaultCategory: values.defaultCategory.trim() };
             const body = new FormData();
@@ -185,11 +186,11 @@ export function ready(root, initial) {
         if (resume) attempt(button, async () => { draft = { preview: await api(`imports/${resume}`) }; draw(); });
         if (undo) (async () => {
             const batch = history.find(b => b.id === undo);
-            if (!await confirmDialog('Undo this import?', `The expenses from ${batch.fileName} (${dateTime(batch.createdAt)}) are removed again. The ones you edited since then stay.`, 'Undo import')) return;
+            if (!await confirmDialog(t`Undo this import?`, t`The expenses from ${batch.fileName} (${dateTime(batch.createdAt)}) are removed again. The ones you edited since then stay.`, t`Undo import`)) return;
             attempt(button, async () => {
                 const result = await post(`imports/${undo}/undo`);
                 if (draft?.receipt?.id === undo) draft = null;
-                toast(`${plural(result.undoDeletedRows, 'expense')} removed${result.undoPreservedRows ? `, ${result.undoPreservedRows} edited kept` : ''}.`);
+                toast(t`${plural(result.undoDeletedRows, 'expense')} removed${result.undoPreservedRows ? t`, ${result.undoPreservedRows} edited kept` : ''}.`);
                 await dataChanged();
             });
         })();

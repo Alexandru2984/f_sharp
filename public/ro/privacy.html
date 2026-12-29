@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Confidențialitate · Finance Anomaly Detector</title>
+<meta name="description" content="Ce date păstrează Finance Anomaly Detector, cât timp, cine mai este implicat și cum îți descarci sau îți ștergi singur tot ce ai salvat.">
+<link rel="canonical" href="https://f.micutu.com/ro/confidentialitate">
+<link rel="alternate" hreflang="en" href="https://f.micutu.com/privacy">
+<link rel="alternate" hreflang="ro" href="https://f.micutu.com/ro/confidentialitate">
+<link rel="alternate" hreflang="x-default" href="https://f.micutu.com/privacy">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="ro_RO">
+<meta property="og:site_name" content="Finance Anomaly Detector">
+<meta property="og:title" content="Ce se păstrează și cât timp">
+<meta property="og:description" content="Ce date păstrează Finance Anomaly Detector, cât timp, cine mai este implicat și cum îți descarci sau îți ștergi singur tot ce ai salvat.">
+<meta property="og:url" content="https://f.micutu.com/ro/confidentialitate">
+<meta property="og:image" content="https://f.micutu.com/images/ro/share.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Un extras de cont în care o plată de 389,00 e marcată cu galben">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#15171b" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/images/icon-180.png">
+<link rel="manifest" href="/manifest.json">
+<link rel="preload" href="/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/archivo-latin-ext.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/site.css">
+<script src="/js/theme.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Sari la conținut</a>
+<header class="site-head ruled"><div class="wrap">
+<a class="brand" href="/ro"><img class="logo" src="/favicon.svg" alt="" width="30" height="30"><span>Finance Anomaly Detector</span></a>
+<nav aria-label="Principal"><a class="optional" href="/ro/cum-verificam">Cum verificăm</a><a class="optional" href="/ro/confidentialitate" aria-current="page">Confidențialitate</a><a href="/app">Deschide aplicația</a><a href="/privacy" hreflang="en" lang="en" data-language="en">English</a></nav>
+</div></header>
+<main id="main" class="wrap reading">
+<h1>Ce se păstrează și cât timp</h1>
+<p>Serviciul păstrează ce scrii sau imporți și puținele date necesare pentru siguranța contului. Nu cere nume, adresă de email, număr de telefon sau datele de la bancă.</p>
+<section><h2>Contul tău</h2>
+<ul><li>Numele de utilizator ales de tine și un hash bcrypt al parolei. Parola în sine nu se păstrează.</li>
+<li>Hash-urile codurilor de recuperare. Dacă pornești autentificarea în doi pași, secretul ei se păstrează criptat.</li>
+<li>Lista sesiunilor deschise și ultimele 50 de evenimente de securitate: ora, tipul de browser și o adresă de rețea scurtată, de exemplu 203.0.113.*. Le vezi pe amândouă în Setări.</li></ul></section>
+<section><h2>Banii tăi</h2>
+<ul><li>Cheltuielile, veniturile, bugetele, obiectivele, regulile de categorii și setările introduse de tine.</li>
+<li>Când imporți un fișier, rândurile lui se țin cel mult 15 minute, cât le verifici. Fișierul în sine nu se păstrează.</li>
+<li>Dacă te conectezi la C# Expense Tracker, o copie doar pentru citire a abonamentelor de acolo și tokenul de acces, criptat. Te poți deconecta oricând.</li></ul></section>
+<section><h2>Demo-ul</h2>
+<p>La deschiderea demo-ului se creează o copie doar a ta, cu date de probă și fără nume. Se șterge după 24 de ore, dacă nu o transformi într-un cont.</p></section>
+<section><h2>Cookie-uri și memoria browserului</h2>
+<ul><li>Un cookie te ține conectat: până la 8 ore fără activitate sau 30 de zile, dacă ceri să rămâi conectat.</li>
+<li>Un cookie reține că acest browser a mai fost folosit la autentificare, ca o persoană care îți ghicește parola din altă parte să nu te poată bloca.</li>
+<li>Limba aleasă, tema luminoasă sau întunecată și faptul că ești conectat se rețin în browser.</li></ul>
+<p>Niciunul nu e folosit pentru reclame sau statistici. Paginile nu încarcă scripturi, fonturi sau imagini de la alte companii.</p></section>
+<section><h2>Cine mai este implicat</h2>
+<ul><li>Traficul trece prin Cloudflare, care protejează serverul și, pentru asta, vede conexiunile.</li>
+<li>Serverul web scrie jurnale de acces obișnuite, cu adresa ta de rețea. Se șterg după 14 zile.</li>
+<li>Zilnic se fac copii de siguranță. Cele de pe server se înlocuiesc după 14 zile. Încă o copie se criptează înainte să părăsească serverul și se ține pe Google Drive.</li></ul>
+<p>Datele tale nu se vând și nu se dau altora și nimeni nu e plătit ca să îți arate ceva.</p></section>
+<section><h2>Cum le iei sau le ștergi</h2>
+<ul><li>Setări, Datele tale: descarci tot într-un fișier JSON sau cheltuielile în format CSV.</li>
+<li>Tot acolo poți șterge toate înregistrările sau contul. Ambele au efect imediat.</li>
+<li>Datele șterse rămân în copiile de siguranță mai vechi. De pe server dispar în cel mult 14 zile. Copiile criptate se țin mai mult și se folosesc doar dacă se pierde serverul.</li></ul></section>
+<section><h2>Securitate</h2>
+<p>Conexiunile folosesc HTTPS. Sesiunile pot fi închise de pe server, încercările de autentificare sunt limitate, iar schimbarea parolei deconectează celelalte dispozitive. Niciun serviciu nu poate promite că nu se va întâmpla nimic, așa că importă doar ce ești dispus să ții aici.</p></section>
+<section id="contact"><h2>Întrebări și probleme</h2>
+<p>Scrie la <!--email_off--><a href="mailto:support@micutu.com">support@micutu.com</a><!--/email_off-->, inclusiv pentru o problemă de securitate. Nu trimite parole, coduri sau fișiere de la bancă. Serviciul nu știe nicio adresă de email a ta, așa că o parolă pierdută se înlocuiește doar cu un cod de recuperare, nu prin email.</p></section>
+</main>
+<footer class="site-foot"><div class="wrap"><p>Finance Anomaly Detector</p><nav aria-label="Subsol"><a href="/ro/cum-verificam">Cum verificăm</a><a href="/ro/confidentialitate">Confidențialitate</a><a href="/ro/confidentialitate#contact">Contact</a><a href="/docs" hreflang="en">API (în engleză)</a><a href="/app">Intră în cont</a></nav></div></footer>
+</body>
+</html>

@@ -22,6 +22,10 @@ module Http =
                 return Error "Invalid JSON body"
         }
 
+    /// Only the sample data depends on it; answers are in English and the interface translates them.
+    let prefersRomanian (ctx: HttpContext) =
+        ctx.Request.Headers.AcceptLanguage.ToString().StartsWith("ro", StringComparison.OrdinalIgnoreCase)
+
     let failWith (status: int) (message: string) : HttpHandler =
         setStatusCode status >=> json {| error = message |}
 

@@ -5,6 +5,8 @@ umask 022
 TASK_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$TASK_ROOT"
 FINANCE_DOTNET="${DOTNET_BIN:-dotnet}"
+# The release names a commit, so it must contain exactly that commit.
+[ -z "$(git status --porcelain)" ] || { echo "Commit or remove local changes first." >&2; exit 1; }
 RELEASE_TAG="$(date -u +%Y%m%dT%H%M%SZ)-$(git rev-parse --short HEAD)"
 STAGE_DIR="$TASK_ROOT/.artifacts/release-$RELEASE_TAG"
 RELEASE_DIR="/opt/finance-anomaly-detector/releases/$RELEASE_TAG"
@@ -12,9 +14,12 @@ RELEASE_DIR="/opt/finance-anomaly-detector/releases/$RELEASE_TAG"
 cp -a public "$STAGE_DIR/public"
 printf '%s\n' "$(git rev-parse HEAD)" > "$STAGE_DIR/revision.txt"
 # Only the matching, freshly built binary is validated.
-DOTNET_BIN="$FINANCE_DOTNET" python3 scripts/http_smoke.py "$STAGE_DIR/FinanceAnomalyDetector.dll"
-DOTNET_BIN="$FINANCE_DOTNET" python3 scripts/import_smoke.py "$STAGE_DIR/FinanceAnomalyDetector.dll"
-DOTNET_BIN="$FINANCE_DOTNET" python3 scripts/limits_smoke.py "$STAGE_DIR/FinanceAnomalyDetector.dll"
+checks=()
+for suite in http import limits security; do
+  DOTNET_BIN="$FINANCE_DOTNET" python3 "scripts/${suite}_smoke.py" "$STAGE_DIR/FinanceAnomalyDetector.dll" &
+  checks+=($!)
+done
+for check in "${checks[@]}"; do wait "$check"; done
 sudo -n install -D -o root -g root -m 755 scripts/backup_db.sh /usr/local/libexec/finance-backup.sh
 sudo -n install -m 644 ops/finance-backup.service ops/finance-backup.timer /etc/systemd/system/
 sudo -n systemctl daemon-reload
@@ -65,8 +70,9 @@ try:
                 if response.status==200: break
         except OSError: time.sleep(.5)
     else: raise RuntimeError('Health probe failed')
-    with urllib.request.urlopen('http://127.0.0.1:5000/js/app.js',timeout=3) as response:
-        assert response.status==200 and response.read()==(release/'public/js/app.js').read_bytes()
+    for path,file in (('/','index.html'),('/app','app.html'),('/js/app.js','js/app.js')):
+        with urllib.request.urlopen('http://127.0.0.1:5000'+path,timeout=3) as response:
+            assert response.status==200 and response.read()==(release/'public'/file).read_bytes(), path
     print('Active immutable release:',release.name)
 except BaseException:
     unit.write_bytes(old_unit); env.write_bytes(old_env)

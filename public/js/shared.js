@@ -1,5 +1,6 @@
 // What the signed-in pages have in common: the session, the chosen currency and navigation.
 import { api, html, money, shortDate } from './core.js';
+import { language, t } from './i18n.js';
 
 export const session = { me: null, currency: '', currencies: [], merchants: [], alertCount: 0 };
 
@@ -45,6 +46,9 @@ export function pageHead(title, tools) {
 export const tabs = (page, current, entries, extra = {}) => html`<nav class="subtabs" aria-label="Sections">
     ${entries.map(([id, label]) => html`<a href="${link(page, { ...extra, tab: id })}" ${id === current && html`aria-current="page"`}>${label}</a>`)}</nav>`;
 
+export const languageSwitch = html`<div class="switch" role="group" aria-label="Language">${[['en', 'English'], ['ro', 'Română']]
+    .map(([code, name]) => html`<button type="button" lang="${code}" data-language="${code}" aria-pressed="${String(code === language)}">${name}</button>`)}</div>`;
+
 export const empty = (title, text, action) => html`<div class="empty"><h2>${title}</h2><p>${text}</p>${action}</div>`;
 
 export const expenseRow = (e, { flagged = false, select = false, dated = true } = {}) => html`<li class="entry">
@@ -55,7 +59,7 @@ export const expenseRow = (e, { flagged = false, select = false, dated = true } 
         <span class="${flagged ? 'flagged' : ''}">${money(e.amount, e.currency)}</span>
     </button></li>`;
 
-export const severity = level => html`<span class="severity ${level}">${{ critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low' }[level] ?? level}</span>`;
+export const severity = level => html`<span class="severity ${level}">${{ critical: t`Critical`, high: t`High`, medium: t`Medium`, low: t`Low` }[level] ?? level}</span>`;
 
 /** Rows of [label, value]; the value may be markup. */
 export const facts = rows => html`<dl class="facts">${rows.filter(Boolean).map(([label, value]) => html`<div><dt>${label}</dt><dd>${value}</dd></div>`)}</dl>`;

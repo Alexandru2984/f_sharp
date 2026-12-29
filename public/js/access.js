@@ -1,6 +1,7 @@
 // Signing in, creating an account and recovering one.
 import { $, attempt, fill, formProblem, handleForm, html, openDialog, post, saveFile } from './core.js';
-import { enterApp } from './shared.js';
+import { enterApp, languageSwitch } from './shared.js';
+import { t } from './i18n.js';
 
 const password = (id, label, autocomplete, hint) => html`<div class="field"><label for="${id}">${label}</label>
     <div class="reveal"><input id="${id}" name="password" type="password" required maxlength="72" ${autocomplete === 'new-password' && html`minlength="12"`} autocomplete="${autocomplete}" ${hint && html`aria-describedby="${id}-hint"`}>
@@ -14,15 +15,15 @@ export function wireReveal(root) {
         if (!button) return;
         const input = button.previousElementSibling, show = input.type === 'password';
         input.type = show ? 'text' : 'password';
-        button.textContent = show ? 'Hide' : 'Show';
+        button.textContent = show ? t`Hide` : t`Show`;
         button.setAttribute('aria-pressed', String(show));
     });
 }
 
 /** Recovery codes are shown once; the dialog closes only on purpose. */
 export function showRecoveryCodes(codes, done = () => {}) {
-    const text = `Finance Anomaly Detector recovery codes\n${location.host}, ${new Date().toISOString().slice(0, 10)}\nEach code works once.\n\n${codes.join('\n')}\n`;
-    const dialog = openDialog('Save your recovery codes', html`<p>If you forget your password, one of these codes lets you set a new one. There is no email reset, so keep them somewhere safe. Each code works once, and they are shown only now.</p>
+    const text = `${t`Finance Anomaly Detector recovery codes`}\n${location.host}, ${new Date().toISOString().slice(0, 10)}\n${t`Each code works once.`}\n\n${codes.join('\n')}\n`;
+    const dialog = openDialog(t`Save your recovery codes`, html`<p>If you forget your password, one of these codes lets you set a new one. There is no email reset, so keep them somewhere safe. Each code works once, and they are shown only now.</p>
         <ol class="codes">${codes.map(code => html`<li><code>${code}</code></li>`)}</ol>
         <div class="actions"><button type="button" class="button" data-save>Download</button><button type="button" class="button plain" data-copy>Copy</button></div>
         <label class="check"><input type="checkbox" id="codes-saved"> I have saved these codes</label>
@@ -34,7 +35,7 @@ export function showRecoveryCodes(codes, done = () => {}) {
     $('[data-save]', dialog).addEventListener('click', () => saveFile('finance-recovery-codes.txt', 'text/plain', text));
     $('[data-copy]', dialog).addEventListener('click', event => attempt(event.currentTarget, async () => {
         await navigator.clipboard.writeText(text);
-        $('[data-copy]', dialog).textContent = 'Copied';
+        $('[data-copy]', dialog).textContent = t`Copied`;
     }));
     $('#codes-saved', dialog).addEventListener('change', event => { saved = event.target.checked; $('[data-done]', dialog).disabled = !saved; });
     $('[data-done]', dialog).addEventListener('click', () => dialog.close());
@@ -58,10 +59,10 @@ export async function startDemo() {
 
 export const login = {
     view: () => html`<section class="access"><h1 tabindex="-1">Sign in</h1>
-        <form>${username}${password('password', 'Password', 'current-password')}<div id="second-step"></div>
+        <form>${username}${password('password', t`Password`, 'current-password')}<div id="second-step"></div>
             <label class="check"><input type="checkbox" name="remember"> Keep me signed in on this device</label>
             ${formProblem}<div class="actions"><button type="submit" class="button">Sign in</button><a href="#recover">Forgot your password?</a></div></form>
-        <p class="aside">New here? <a href="#register">Create an account</a></p>${demoOffer}</section>`,
+        <p class="aside">New here? <a href="#register">Create an account</a></p>${demoOffer}${languageSwitch}</section>`,
     ready(root) {
         wireReveal(root);
         wireDemo(root);
@@ -81,10 +82,10 @@ export const login = {
 
 export const register = {
     view: () => html`<section class="access"><h1 tabindex="-1">Create an account</h1>
-        <form>${username}${password('password', 'Password', 'new-password', 'At least 12 characters. A few unrelated words work well.')}
+        <form>${username}${password('password', t`Password`, 'new-password', t`At least 12 characters. A few unrelated words work well.`)}
             ${formProblem}<div class="actions"><button type="submit" class="button">Create account</button></div></form>
         <p class="aside">No email needed. Read what is stored in the <a href="/privacy">privacy notes</a>.</p>
-        <p class="aside">Already registered? <a href="#login">Sign in</a></p>${demoOffer}</section>`,
+        <p class="aside">Already registered? <a href="#login">Sign in</a></p>${demoOffer}${languageSwitch}</section>`,
     ready(root) {
         wireReveal(root);
         wireDemo(root);
@@ -101,8 +102,8 @@ export const recover = {
         <p>You need one of the recovery codes you saved when you created the account.</p>
         <form>${username}
             <div class="field"><label for="recovery-code">Recovery code</label><input id="recovery-code" name="recoveryCode" required maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX"></div>
-            ${password('password', 'New password', 'new-password', 'At least 12 characters.')}<div id="second-step"></div>
-            ${formProblem}<div class="actions"><button type="submit" class="button">Set password and sign in</button><a href="#login">Back to sign in</a></div></form></section>`,
+            ${password('password', t`New password`, 'new-password', t`At least 12 characters.`)}<div id="second-step"></div>
+            ${formProblem}<div class="actions"><button type="submit" class="button">Set password and sign in</button><a href="#login">Back to sign in</a></div></form>${languageSwitch}</section>`,
     ready(root) {
         wireReveal(root);
         handleForm($('form', root), async values => {

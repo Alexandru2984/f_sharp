@@ -75,12 +75,25 @@ module DemoData =
         [ { Name="Emergency fund"; TargetAmount=5000m; Currency="USD"; Deadline=Nullable() }, monthly 250m
           { Name="Two weeks in Lisbon"; TargetAmount=1400m; Currency="USD"; Deadline=Nullable(DateTime(now.Year, now.Month, 1).AddMonths 6) }, monthly 90m ]
 
-    /// Fills an empty account; None when it already has expenses.
-    let load userId =
+    let private romanian =
+        Map [ "Groceries", "Alimente"; "Eating out", "Restaurante"; "Entertainment", "Divertisment"; "Transport", "Transport"; "Housing", "Locuință"
+              "Health", "Sănătate"; "Utilities", "Utilități"; "Travel", "Călătorii"; "Shopping", "Cumpărături"
+              "Monthly rent", "Chiria lunară"; "Subscription", "Abonament"; "Membership", "Abonament"; "Electricity", "Curent electric"
+              "Flight", "Zbor"; "2 nights", "2 nopți"; "Tickets", "Bilete"; "Headphones", "Căști"; "Party stock-up", "Cumpărături pentru petrecere"
+              "Salary", "Salariu"; "Freelance", "Colaborări"; "Design work", "Design"
+              "Emergency fund", "Fond de urgență"; "Two weeks in Lisbon", "Două săptămâni la Lisabona"; "USD", "RON"; "EUR", "EUR"; "", "" ]
+
+    /// Fills an empty account, in Romanian or English; None when it already has expenses.
+    let loadIn (inRomanian: bool) userId =
         let now = Clock.now userId
-        Storage.seedDemo userId (generate userId now) budgets
+        let own text = if inRomanian then romanian[text] else text
+        let expenses = generate userId now |> List.map (fun e -> { e with Category = own e.Category; Description = own e.Description; Currency = own e.Currency })
+        Storage.seedDemo userId expenses (budgets |> List.map (fun (category, limit) -> own category, limit))
         |> Option.map (fun count ->
-            for income in incomes now do Planning.addIncome userId income |> ignore
+            for income in incomes now do
+                Planning.addIncome userId { income with Source = own income.Source; Note = own income.Note; Currency = own income.Currency } |> ignore
             for goal, entries in goals now do
-                Planning.addGoal userId goal |> Option.iter (fun id -> for entry in entries do Planning.addGoalEntry userId id entry |> ignore)
+                Planning.addGoal userId { goal with Name = own goal.Name; Currency = own goal.Currency } |> Option.iter (fun id -> for entry in entries do Planning.addGoalEntry userId id entry |> ignore)
             count)
+
+    let load userId = loadIn false userId

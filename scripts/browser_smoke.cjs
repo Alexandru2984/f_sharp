@@ -226,6 +226,60 @@ async function account({ base, width, check, app, open }, page) {
     check(await other.locator('#code').count() === 0, 'a deleted account cannot sign in');
 }
 
+/** The same pages in Romanian: chosen by the browser, kept by the person, with no English left. */
+async function romanian({ base, check, open, app, shot }) {
+    const page = await open({ locale: 'ro-RO' });
+    const { go, settled, sound } = app(page);
+    const inRomanian = async stage => {
+        const english = await page.evaluate(() => {
+            const word = /(?<!\p{L})(the|your|you|and|with|this|of|for|from|every|it|to|at|not|no|charges?|merchants?)(?!\p{L})/iu;
+            const texts = [...document.querySelectorAll('[aria-label], [placeholder], [title]')].flatMap(e => ['aria-label', 'placeholder', 'title'].map(name => e.getAttribute(name)));
+            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            while (walker.nextNode()) if (!walker.currentNode.parentElement.closest('datalist, [lang="en"]')) texts.push(walker.currentNode.data);
+            return texts.filter(text => text && word.test(text)).map(text => text.trim());
+        });
+        check(english.length === 0, `${stage} has English text: ${english.slice(0, 5).join(' | ')}`);
+    };
+    await page.goto(base + '/ro');
+    await page.locator('[data-example="twice"]').click();
+    await page.locator('#verdict', { hasText: 'Luna Bistro a încasat 31,50 de două ori în 10 min.' }).waitFor();
+    await inRomanian('presentation');
+    await sound('Romanian presentation', true);
+    for (const address of ['/ro/cum-verificam', '/ro/confidentialitate']) { await page.goto(base + address); await inRomanian(address); await sound(address); }
+
+    await page.goto(base + '/app');
+    await page.locator('h1', { hasText: 'Intră în cont' }).waitFor();
+    await inRomanian('sign-in');
+    await sound('Romanian sign-in');
+    await page.locator('#username').fill('nimeni');
+    await page.locator('#password').fill('parola gresita aici');
+    await page.locator('form [type="submit"]').click();
+    await page.locator('.form-problem', { hasText: 'Numele sau parola nu sunt corecte' }).waitFor();
+    await page.locator('[data-demo]').click();
+    await page.locator('.overview .chart svg').waitFor();
+    check(/^\p{Lu}\p{Ll}+ până acum$/u.test(await page.locator('h1').textContent()), 'a month begins with a capital in a heading');
+    check(/^\d(\.\d{3})?,\d\d RON$|^\d{1,3}(\.\d{3})*,\d\d RON$/.test((await page.locator('.figure').textContent()).trim()), 'amounts are written the Romanian way');
+    for (const address of ['overview', 'expenses', 'alerts', 'plan', 'recurring', 'reports?tab=month', 'reports?tab=year', 'reports?tab=cashflow', 'reports?tab=merchants', 'merchant?name=Lidl', 'import',
+        'settings?tab=security', 'settings?tab=detection', 'settings?tab=categories', 'settings?tab=connection', 'settings?tab=data', 'settings?tab=account']) {
+        await go(address);
+        await inRomanian(address);
+        check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${address} in Romanian fits the screen`);
+    }
+    await shot(page, 'romanian');
+
+    // The choice of a person is stronger than the browser and stays.
+    await page.locator('[data-language="en"]').click();
+    await page.locator('h1', { hasText: 'Settings' }).waitFor();
+    await page.reload();
+    await settled();
+    check(await page.evaluate(() => document.documentElement.lang) === 'en' && await page.locator('h1').textContent() === 'Settings', 'the chosen language stays');
+    await page.goto(base + '/');
+    await page.locator('a[data-language="ro"]').click();
+    await page.waitForURL(base + '/ro');
+    await page.goto(base + '/app');
+    await page.locator('h1', { hasText: 'până acum' }).waitFor();
+}
+
 browserSuite('product', async tools => {
-    await Promise.all([publicPages(tools), everyPage(tools), demo(tools).then(page => account(tools, page))]);
+    await Promise.all([publicPages(tools), everyPage(tools), romanian(tools), demo(tools).then(page => account(tools, page))]);
 }).catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,29 +1,30 @@
 // Adding and changing expenses and income.
 import { $, amount, attempt, formProblem, handleForm, html, isoDateTime, moneyText, openDialog, post, put, remove, toast } from './core.js';
 import { categories, currencyOptions, dataChanged, defaultCurrency, session } from './shared.js';
+import { t } from './i18n.js';
 
 const field = (id, label, control, hint) => html`<div class="field"><label for="${id}">${label}</label>${control}${hint && html`<small id="${id}-hint">${hint}</small>`}</div>`;
 
 const amountFields = item => html`<div class="amount-fields">
-    ${field('entry-amount', 'Amount', html`<input id="entry-amount" name="amount" type="number" inputmode="decimal" min="0.01" max="99999999.99" step="0.01" required value="${item.amount}" autocomplete="off">`)}
-    ${field('entry-currency', 'Currency', html`<select id="entry-currency" name="currency">${currencyOptions(item.currency)}</select>`)}</div>`;
+    ${field('entry-amount', t`Amount`, html`<input id="entry-amount" name="amount" type="number" inputmode="decimal" min="0.01" max="99999999.99" step="0.01" required value="${item.amount}" autocomplete="off">`)}
+    ${field('entry-currency', t`Currency`, html`<select id="entry-currency" name="currency">${currencyOptions(item.currency)}</select>`)}</div>`;
 
-const dateField = item => field('entry-date', 'When', html`<input id="entry-date" name="date" type="datetime-local" required min="1900-01-01T00:00" max="2100-12-31T23:59" value="${item.date.slice(0, 16)}">`);
+const dateField = item => field('entry-date', t`When`, html`<input id="entry-date" name="date" type="datetime-local" required min="1900-01-01T00:00" max="2100-12-31T23:59" value="${item.date.slice(0, 16)}">`);
 
 export function expenseDialog(item, { focus = 'entry-amount' } = {}) {
     const editing = item?.id !== undefined;
     const e = { amount: '', currency: defaultCurrency(), merchant: '', category: '', description: '', date: isoDateTime(new Date()), ...item };
-    const dialog = openDialog(editing ? 'Edit expense' : 'Add expense', html`
+    const dialog = openDialog(editing ? t`Edit expense` : t`Add expense`, html`
         ${!editing && html`<div class="switch" role="group" aria-label="Kind of entry"><button type="button" aria-pressed="true">Expense</button><button type="button" aria-pressed="false" data-income>Income</button></div>`}
         <form>${amountFields(e)}
-            ${field('entry-merchant', 'Merchant', html`<input id="entry-merchant" name="merchant" list="known-merchants" maxlength="200" required value="${e.merchant}" autocomplete="off">
+            ${field('entry-merchant', t`Merchant`, html`<input id="entry-merchant" name="merchant" list="known-merchants" maxlength="200" required value="${e.merchant}" autocomplete="off">
                 <datalist id="known-merchants">${session.merchants.map(m => html`<option value="${m.merchant}"></option>`)}</datalist>`)}
-            ${field('entry-category', 'Category', html`<input id="entry-category" name="category" list="known-categories" maxlength="100" required value="${e.category}" autocomplete="off">
+            ${field('entry-category', t`Category`, html`<input id="entry-category" name="category" list="known-categories" maxlength="100" required value="${e.category}" autocomplete="off">
                 <datalist id="known-categories">${categories().map(c => html`<option value="${c}"></option>`)}</datalist>`)}
             ${dateField(e)}
-            ${field('entry-description', 'Note (optional)', html`<input id="entry-description" name="description" maxlength="500" value="${e.description}" autocomplete="off">`)}
+            ${field('entry-description', t`Note (optional)`, html`<input id="entry-description" name="description" maxlength="500" value="${e.description}" autocomplete="off">`)}
             ${formProblem}
-            <div class="actions"><button type="submit" class="button">${editing ? 'Save changes' : 'Add expense'}</button>
+            <div class="actions"><button type="submit" class="button">${editing ? t`Save changes` : t`Add expense`}</button>
                 ${editing && html`<button type="button" class="button plain" data-copy>Duplicate</button><button type="button" class="button plain danger-text" data-delete>Delete</button>`}</div>
             ${editing && html`<p><a href="#merchant?name=${encodeURIComponent(e.merchant)}&amp;currency=${e.currency}" data-close>Everything at ${e.merchant}</a></p>`}
         </form>`);
@@ -42,7 +43,7 @@ export function expenseDialog(item, { focus = 'entry-amount' } = {}) {
         const body = { ...values, amount: Number(values.amount) };
         await (editing ? put(`expenses/${e.id}`, body) : post('expenses', body));
         dialog.close();
-        toast(editing ? 'Changes saved.' : `Added ${moneyText(body.amount, body.currency)} at ${body.merchant}.`);
+        toast(editing ? t`Changes saved.` : t`Added ${moneyText(body.amount, body.currency)} at ${body.merchant}.`);
         await dataChanged();
     });
     $('[data-income]', dialog)?.addEventListener('click', () => { dialog.close(); incomeDialog(); });
@@ -50,7 +51,7 @@ export function expenseDialog(item, { focus = 'entry-amount' } = {}) {
     $('[data-delete]', dialog)?.addEventListener('click', event => attempt(event.currentTarget, async () => {
         await remove(`expenses/${e.id}`);
         dialog.close();
-        toast(`Deleted ${amount(e.amount)} ${e.currency} at ${e.merchant}.`, { action: 'Undo', run: () => attempt(null, async () => {
+        toast(t`Deleted ${amount(e.amount)} ${e.currency} at ${e.merchant}.`, { action: t`Undo`, run: () => attempt(null, async () => {
             await post('expenses', { amount: e.amount, currency: e.currency, merchant: e.merchant, category: e.category, description: e.description, date: e.date });
             await dataChanged();
         }) });
@@ -61,28 +62,28 @@ export function expenseDialog(item, { focus = 'entry-amount' } = {}) {
 export function incomeDialog(item) {
     const editing = item !== undefined;
     const i = { amount: '', currency: defaultCurrency(), source: '', note: '', date: isoDateTime(new Date()), ...item };
-    const dialog = openDialog(editing ? 'Edit income' : 'Add income', html`
+    const dialog = openDialog(editing ? t`Edit income` : t`Add income`, html`
         ${!editing && html`<div class="switch" role="group" aria-label="Kind of entry"><button type="button" aria-pressed="false" data-expense-kind>Expense</button><button type="button" aria-pressed="true">Income</button></div>`}
         <form>${amountFields(i)}
-            ${field('entry-source', 'From', html`<input id="entry-source" name="source" maxlength="100" required value="${i.source}" autocomplete="off" placeholder="Salary">`)}
+            ${field('entry-source', t`From`, html`<input id="entry-source" name="source" maxlength="100" required value="${i.source}" autocomplete="off" placeholder="Salary">`)}
             ${dateField(i)}
-            ${field('entry-note', 'Note (optional)', html`<input id="entry-note" name="note" maxlength="300" value="${i.note}" autocomplete="off">`)}
+            ${field('entry-note', t`Note (optional)`, html`<input id="entry-note" name="note" maxlength="300" value="${i.note}" autocomplete="off">`)}
             ${formProblem}
-            <div class="actions"><button type="submit" class="button">${editing ? 'Save changes' : 'Add income'}</button>
+            <div class="actions"><button type="submit" class="button">${editing ? t`Save changes` : t`Add income`}</button>
                 ${editing && html`<button type="button" class="button plain danger-text" data-delete>Delete</button>`}</div></form>`);
     $('#entry-amount', dialog).focus();
     handleForm($('form', dialog), async values => {
         const body = { ...values, amount: Number(values.amount) };
         await (editing ? put(`incomes/${i.id}`, body) : post('incomes', body));
         dialog.close();
-        toast(editing ? 'Changes saved.' : `Added ${moneyText(body.amount, body.currency)} from ${body.source}.`);
+        toast(editing ? t`Changes saved.` : t`Added ${moneyText(body.amount, body.currency)} from ${body.source}.`);
         await dataChanged();
     });
     $('[data-expense-kind]', dialog)?.addEventListener('click', () => { dialog.close(); expenseDialog(); });
     $('[data-delete]', dialog)?.addEventListener('click', event => attempt(event.currentTarget, async () => {
         await remove(`incomes/${i.id}`);
         dialog.close();
-        toast('Income deleted.');
+        toast(t`Income deleted.`);
         await dataChanged();
     }));
 }

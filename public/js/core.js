@@ -1,4 +1,5 @@
 // Shared building blocks: safe markup, the API client, formats, dialogs and messages.
+import { escapeText, fromServer, language, locale, t, translated } from './i18n.js';
 
 // ---- markup ----
 
@@ -10,15 +11,15 @@ class Markup {
 }
 
 const policy = window.trustedTypes?.createPolicy('finance', { createHTML: text => text }) ?? { createHTML: text => text };
-const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const render = value =>
     value instanceof Markup ? value.text
     : Array.isArray(value) ? value.map(render).join('')
     : value === false || value === true || value == null ? ''
-    : String(value).replace(/[&<>"']/g, c => entities[c]);
+    : escapeText(String(value));
 
+/** Markup from a template. Its fixed text appears in the chosen language, the values as they are. */
 export const html = (parts, ...values) =>
-    new Markup(parts.reduce((text, part, i) => text + render(values[i - 1]) + part));
+    new Markup(translated(parts).map(piece => typeof piece === 'number' ? render(values[piece]) : piece).join(''));
 
 export function fill(element, markup) {
     if (!(markup instanceof Markup)) throw new TypeError('fill() expects markup made with html``');
@@ -33,7 +34,7 @@ export const $ = (selector, root = document) => root.querySelector(selector);
 
 export class ApiError extends Error {
     constructor(status, body) {
-        super(body?.error || body?.errors?.join(' ') || (status === 429 ? 'Too many requests. Wait a minute and try again.' : 'Something went wrong. Please try again.'));
+        super(fromServer(body?.error) || body?.errors?.map(fromServer).join(' ') || (status === 429 ? t`Too many requests. Wait a minute and try again.` : t`Something went wrong. Please try again.`));
         this.status = status;
         this.code = body?.code;
     }
@@ -48,12 +49,12 @@ export async function api(path, { method = 'GET', body, signal } = {}) {
     try {
         response = await fetch('/api/' + path, {
             method, signal, cache: 'no-store', credentials: 'same-origin',
-            headers: body && !form ? { 'Content-Type': 'application/json' } : {},
+            headers: { 'Accept-Language': language, ...(body && !form && { 'Content-Type': 'application/json' }) },
             body: form ? body : body && JSON.stringify(body)
         });
     } catch (error) {
         if (error.name === 'AbortError') throw error;
-        throw new ApiError(0, { error: 'No connection. Check your network and try again.' });
+        throw new ApiError(0, { error: t`No connection. Check your network and try again.` });
     }
     const data = response.headers.get('Content-Type')?.includes('json') ? await response.json() : null;
     if (response.ok) return data;
@@ -69,34 +70,35 @@ export const remove = path => api(path, { method: 'DELETE' });
 
 // ---- formats ----
 
-const number = new Intl.NumberFormat('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const whole = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
+const number = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const whole = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
+const tenths = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
 export const amount = value => number.format(value);
 export const rounded = value => whole.format(value);
+export const roughly = value => tenths.format(value);
 export const money = (value, currency) => html`<span class="money">${amount(value)}<span class="unit"> ${currency}</span></span>`;
 export const moneyText = (value, currency) => `${amount(value)} ${currency}`;
 
 /** Expense dates are local wall-clock times; date-only text must not shift by the UTC offset. */
 export const parseDate = text => text instanceof Date ? text : new Date(text.length === 10 ? text + 'T00:00:00' : text);
-const format = options => { const f = new Intl.DateTimeFormat('en-GB', options); return value => f.format(parseDate(value)); };
+const format = options => { const f = new Intl.DateTimeFormat(locale, options); return value => f.format(parseDate(value)); };
 export const shortDate = format({ day: 'numeric', month: 'short' });
 export const fullDate = format({ day: 'numeric', month: 'short', year: 'numeric' });
 export const longDate = format({ weekday: 'long', day: 'numeric', month: 'long' });
 export const dateTime = format({ day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 export const clock = format({ hour: '2-digit', minute: '2-digit' });
-export const monthName = text => new Intl.DateTimeFormat('en-GB', { month: 'long' }).format(parseDate(text.slice(0, 7) + '-01'));
-export const monthYear = text => new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric' }).format(parseDate(text.slice(0, 7) + '-01'));
-export const shortMonth = text => new Intl.DateTimeFormat('en-GB', { month: 'short' }).format(parseDate(text.slice(0, 7) + '-01'));
+export const monthName = text => new Intl.DateTimeFormat(locale, { month: 'long' }).format(parseDate(text.slice(0, 7) + '-01'));
+export const monthYear = text => new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' }).format(parseDate(text.slice(0, 7) + '-01'));
+export const shortMonth = text => new Intl.DateTimeFormat(locale, { month: 'short' }).format(parseDate(text.slice(0, 7) + '-01'));
 
 const two = n => String(n).padStart(2, '0');
 export const isoDate = date => `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
 export const isoDateTime = date => `${isoDate(date)}T${two(date.getHours())}:${two(date.getMinutes())}`;
-export const plural = (count, one, many = one + 's') => `${whole.format(count)} ${count === 1 ? one : many}`;
 
 export const ruleNames = {
-    CAT_OUTLIER: 'Unusual for the category', MERCHANT_SPIKE: 'Unusual for the merchant', SUB_HIKE: 'Price increase',
-    DUPLICATE: 'Charged twice', BURST: 'Rapid charges', NEW_MERCHANT: 'Large first charge',
-    CAT_CHANGE: 'Category changed', NIGHT: 'Night charge', LEGACY: 'Earlier finding'
+    CAT_OUTLIER: t`Unusual for the category`, MERCHANT_SPIKE: t`Unusual for the merchant`, SUB_HIKE: t`Price increase`,
+    DUPLICATE: t`Charged twice`, BURST: t`Rapid charges`, NEW_MERCHANT: t`Large first charge`,
+    CAT_CHANGE: t`Category changed`, NIGHT: t`Night charge`, LEGACY: t`Earlier finding`
 };
 
 // ---- messages ----
