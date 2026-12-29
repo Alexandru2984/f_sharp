@@ -1,12 +1,14 @@
 openapi: 3.0.3
 info:
   title: Finance Anomaly Detector API
-  description: "Multi-tenant expense tracking with rule-based anomaly detection. Authentication uses HttpOnly session\
-    \ cookies; all /api routes except register/login require a session. Data-changing endpoints re-run anomaly detection\
-    \ automatically in the background.\n State-changing requests require a matching full Origin (scheme, host and\
-    \ port) or Referer fallback when Origin is absent. All API responses are no-store. Invalid sessions return 401,\
-    \ rejected origins 403, and throttled requests 429."
-  version: '3.0'
+  description: 'Expense tracking with rule-based anomaly detection. Browsers sign in with an HttpOnly session cookie; endpoints
+    without a lock need no session. Changing expenses, rules or detection settings runs detection again in the background.
+
+
+    Requests that change something must be same-origin: the Origin header (or Referer when Origin is absent) has to match
+    the service exactly, otherwise they get 403. Responses are never cached. An invalid session gets 401 and a throttled
+    request 429. Errors are { error } or { errors: [] }, sometimes with a machine-readable code.'
+  version: '4.0'
 servers:
 - url: https://f.micutu.com
 paths:
@@ -29,11 +31,11 @@ paths:
         required: true
       responses:
         '200':
-          description: Signed in
+          description: 'Signed in. { status, recoveryCodes }: eight single-use codes, shown only once'
         '400':
           description: Validation errors or username taken
         '429':
-          description: Rate limited (10/min per IP)
+          description: More than 10 accounts an hour from one address
   /api/login:
     post:
       summary: Sign in
@@ -48,9 +50,9 @@ paths:
         '200':
           description: Signed in
         '401':
-          description: Invalid credentials
+          description: Wrong credentials, or code second-factor-required / second-factor-invalid
         '429':
-          description: Rate limited (10/min per IP)
+          description: Too many attempts from this address or on this account
   /api/logout:
     post:
       summary: Sign out
@@ -63,7 +65,7 @@ paths:
       summary: Current user
       responses:
         '200':
-          description: '{ username }'
+          description: '{ username, guest, expiresAt, secondStep, recoveryCodesLeft, timeZone, currency }'
   /api/account/change-password:
     post:
       summary: Change password (verifies the current one)
@@ -101,50 +103,42 @@ paths:
           type: integer
           default: 50
           maximum: 200
-      - &id001
-        name: category
+      - name: category
         in: query
         schema:
           type: string
-      - &id002
-        name: search
+      - name: search
         in: query
         description: Merchant/description substring
         schema:
           type: string
-      - &id003
-        name: from
+      - name: from
         in: query
         schema:
           type: string
           format: date
-      - &id004
-        name: to
+      - name: to
         in: query
         description: Inclusive when a bare date
         schema:
           type: string
           format: date
-      - &id005
-        name: currency
+      - name: currency
         in: query
         schema:
           type: string
           pattern: ^[A-Za-z]{3}$
-      - &id006
-        name: minAmount
+      - name: minAmount
         in: query
         schema:
           type: number
           minimum: 0
-      - &id007
-        name: maxAmount
+      - name: maxAmount
         in: query
         schema:
           type: number
           maximum: 100000000
-      - &id008
-        name: sort
+      - name: sort
         in: query
         schema:
           type: string
@@ -205,6 +199,19 @@ paths:
           description: Deleted
         '404':
           description: Not found / not owned
+    get:
+      summary: One expense
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: The expense
+        '404':
+          description: Not found / not owned
   /api/expenses/import-csv:
     post:
       summary: Bulk import (multipart file; 5 MB / 10k rows max)
@@ -230,20 +237,66 @@ paths:
         '200':
           description: RFC 4180 CSV attachment
       parameters:
-      - *id001
-      - *id002
-      - *id003
-      - *id004
-      - *id005
-      - *id006
-      - *id007
-      - *id008
+      - name: category
+        in: query
+        schema:
+          type: string
+      - name: search
+        in: query
+        description: Merchant/description substring
+        schema:
+          type: string
+      - name: from
+        in: query
+        schema:
+          type: string
+          format: date
+      - name: to
+        in: query
+        description: Inclusive when a bare date
+        schema:
+          type: string
+          format: date
+      - name: currency
+        in: query
+        schema:
+          type: string
+          pattern: ^[A-Za-z]{3}$
+      - name: minAmount
+        in: query
+        schema:
+          type: number
+          minimum: 0
+      - name: maxAmount
+        in: query
+        schema:
+          type: number
+          maximum: 100000000
+      - name: sort
+        in: query
+        schema:
+          type: string
+          enum:
+          - newest
+          - oldest
+          - amount-desc
+          - amount-asc
+          default: newest
   /api/anomalies:
     get:
-      summary: Latest 100 open anomalies; aggregate counts include all findings
+      summary: 'Findings: up to 100 open ones, or the dismissed ones'
       responses:
         '200':
-          description: Anomaly array with ruleCode/score/severity
+          description: Each finding with its rule, score, severity, reason, usual amount and the expense it concerns
+      parameters:
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - open
+          - dismissed
+          default: open
   /api/anomalies/run:
     post:
       summary: Run detection synchronously
@@ -269,8 +322,7 @@ paths:
       summary: Detected recurring charges (3+ stable months)
       responses:
         '200':
-          description: Recurring patterns grouped by merchant and currency, including nextExpectedDate (monthly
-            estimate)
+          description: Recurring patterns grouped by merchant and currency, including nextExpectedDate (monthly estimate)
       parameters:
       - $ref: '#/components/parameters/Currency'
   /api/currencies:
@@ -373,7 +425,7 @@ paths:
           description: No such budget
   /api/demo-data:
     post:
-      summary: Seed a five-month sample dataset (empty accounts only)
+      summary: Fill an empty account with eight months of sample data
       responses:
         '200':
           description: '{ expenses, budgets, anomalies }'
@@ -388,9 +440,9 @@ paths:
   /api/insights:
     get:
       summary: Current-month forecast, daily and weekday spending, no-spend days and recently active recurring charges
-      description: UTC calendar days through today. Daily-pace estimate = spending / elapsed days * days in month.
-        Month-end estimate uses max(daily pace, spent to date + remaining imported payments), avoiding blind addition
-        of overlapping projections. Imported subscriptions never become recorded expenses automatically.
+      description: Calendar days in the account's time zone through today. Daily-pace estimate = spending / elapsed days
+        * days in month. Month-end estimate uses max(daily pace, spent to date + remaining imported payments), avoiding
+        blind addition of overlapping projections. Imported subscriptions never become recorded expenses automatically.
       parameters:
       - $ref: '#/components/parameters/Currency'
       responses:
@@ -488,7 +540,7 @@ paths:
               required:
               - file
               properties:
-                file: &id009
+                file:
                   type: string
                   format: binary
                 delimiter:
@@ -519,7 +571,9 @@ paths:
               - file
               - options
               properties:
-                file: *id009
+                file:
+                  type: string
+                  format: binary
                 options:
                   type: string
                   description: JSON-encoded CsvImportOptions; required
@@ -532,8 +586,7 @@ paths:
           description: Staging capacity, concurrency or rate limit
   /api/imports/{id}:
     parameters:
-    - &id010
-      name: id
+    - name: id
       in: path
       required: true
       schema:
@@ -559,11 +612,16 @@ paths:
           description: Not owned, missing or already committed
   /api/imports/{id}/commit:
     parameters:
-    - *id010
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Opaque import batch identifier; always scoped to the current user
     post:
       summary: Atomically commit a preview; retries return the original receipt
-      description: Rechecks duplicates within the transaction. Invalid/opposite-direction rows are excluded. No
-        automatic modification of C# plans.
+      description: Rechecks duplicates within the transaction. Invalid/opposite-direction rows are excluded. No automatic
+        modification of C# plans.
       requestBody:
         required: true
         content:
@@ -591,11 +649,16 @@ paths:
           description: Concurrency/rate limit
   /api/imports/{id}/undo:
     parameters:
-    - *id010
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Opaque import batch identifier; always scoped to the current user
     post:
       summary: Undo only untouched expenses from an owned committed batch
-      description: Preserves edited/manual/other-batch expenses and removes deleted expenses' anomalies. Retry returns
-        the original undo receipt.
+      description: Preserves edited/manual/other-batch expenses and removes deleted expenses' anomalies. Retry returns the
+        original undo receipt.
       responses:
         '200':
           description: Batch receipt with undoDeletedRows and undoPreservedRows
@@ -605,6 +668,707 @@ paths:
           description: Not committed yet
         '429':
           description: Concurrency/rate limit
+  /api/recover:
+    post:
+      summary: Set a new password with a recovery code
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - username
+              - recoveryCode
+              - newPassword
+              properties:
+                username:
+                  type: string
+                  maxLength: 50
+                recoveryCode:
+                  type: string
+                  maxLength: 40
+                newPassword:
+                  type: string
+                  maxLength: 72
+                  minLength: 12
+                  description: At most 72 UTF-8 bytes; common passwords are refused
+                code:
+                  type: string
+                  maxLength: 10
+                  description: Authenticator code, when two-step sign-in is on
+      responses:
+        '200':
+          description: Signed in; every other session is closed. { status, recoveryCodesLeft }
+        '400':
+          description: Weak new password
+        '401':
+          description: Unknown code, or code second-factor-required
+        '429':
+          description: Too many attempts
+  /api/guest:
+    post:
+      summary: Open a private demo with sample data
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                timeZone:
+                  type: string
+                  maxLength: 64
+      responses:
+        '200':
+          description: Signed in for 24 hours
+        '409':
+          description: Already signed in
+        '429':
+          description: More than 10 an hour from one address
+        '503':
+          description: Too many demos are open
+  /api/playground:
+    get:
+      summary: The sample statement used on the start page
+      security: []
+      responses:
+        '200':
+          description: '{ currency, date, merchants, recent }'
+    post:
+      summary: Check one made-up charge against the sample statement
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - merchant
+              - amount
+              - hour
+              properties:
+                merchant:
+                  type: string
+                  enum:
+                  - Corner Market
+                  - Streamly
+                  - Luna Bistro
+                  - Nordlicht Audio
+                amount:
+                  type: number
+                  minimum: 1
+                  maximum: 5000
+                hour:
+                  type: integer
+                  minimum: 0
+                  maximum: 23
+                twice:
+                  type: boolean
+      responses:
+        '200':
+          description: '{ findings: [{ ruleCode, score, severity, reason, typical }] }; nothing is stored'
+        '400':
+          description: Outside these limits
+  /api/expenses/bulk:
+    post:
+      summary: Delete or refile up to 500 expenses
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - ids
+              - action
+              properties:
+                ids:
+                  type: array
+                  items:
+                    type: integer
+                  minItems: 1
+                  maxItems: 500
+                action:
+                  type: string
+                  enum:
+                  - delete
+                  - categorize
+                category:
+                  type: string
+                  maxLength: 100
+      responses:
+        '200':
+          description: '{ changed }; ids of other accounts are ignored'
+        '400':
+          description: Nothing selected or unknown action
+  /api/categories/rename:
+    post:
+      summary: Rename a category everywhere, or merge it into another
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - from
+              - to
+              properties:
+                from:
+                  type: string
+                  maxLength: 100
+                to:
+                  type: string
+                  maxLength: 100
+      responses:
+        '200':
+          description: '{ changed }'
+        '400':
+          description: Missing name
+  /api/anomalies/{id}/reopen:
+    patch:
+      summary: Open a dismissed finding again
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Open again
+        '404':
+          description: Not found
+  /api/anomalies/{id}/mute:
+    post:
+      summary: Stop this finding's check for its merchant
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Detection runs again. { status, detected }; detected is null while it continues in the background
+        '404':
+          description: Not found
+  /api/anomalies/resolve-all:
+    post:
+      summary: Dismiss every open finding
+      responses:
+        '200':
+          description: '{ resolved }'
+  /api/detection:
+    get:
+      summary: Limits of each check and the merchants they are stopped for
+      responses:
+        '200':
+          description: '{ settings, defaults, rules, mutes }'
+    put:
+      summary: Save the limits and check the history again
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DetectionSettings'
+      responses:
+        '200':
+          description: '{ status, detected }'
+        '400':
+          description: A limit is out of range
+  /api/detection/preview:
+    post:
+      summary: Count what other limits would find, without saving
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DetectionSettings'
+      responses:
+        '200':
+          description: '{ total, rules: [{ ruleCode, count }] }'
+        '400':
+          description: A limit is out of range
+  /api/detection/mutes/{id}:
+    delete:
+      summary: Turn a stopped check on again
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: '{ status, detected }'
+        '404':
+          description: Not found
+  /api/overview:
+    get:
+      summary: 'This month at a glance: running total, forecast, upcoming bills, budgets and goals'
+      parameters:
+      - $ref: '#/components/parameters/Currency'
+      responses:
+        '200':
+          description: Overview for one currency
+  /api/cashflow:
+    get:
+      summary: Income and spending in the last twelve months
+      parameters:
+      - $ref: '#/components/parameters/Currency'
+      responses:
+        '200':
+          description: '{ currency, months: [{ month, income, spent, net }] }'
+  /api/reports/yearly:
+    get:
+      summary: A year by day, month, category and merchant
+      parameters:
+      - name: year
+        in: query
+        schema:
+          type: integer
+          minimum: 1900
+          maximum: 2100
+      - $ref: '#/components/parameters/Currency'
+      responses:
+        '200':
+          description: Year report
+        '400':
+          description: Bad year
+  /api/merchants:
+    get:
+      summary: Merchants with their usual category, number of charges, average and total
+      parameters:
+      - $ref: '#/components/parameters/Currency'
+      responses:
+        '200':
+          description: Merchant list
+  /api/merchants/detail:
+    get:
+      summary: 'One merchant: typical, smallest and largest charge, months and latest charges'
+      parameters:
+      - name: name
+        in: query
+        schema:
+          type: string
+          maxLength: 200
+        required: true
+      - $ref: '#/components/parameters/Currency'
+      responses:
+        '200':
+          description: Merchant details
+        '404':
+          description: No charges at this merchant
+  /api/recurring/calendar.ics:
+    get:
+      summary: Expected bills as a calendar file
+      parameters:
+      - $ref: '#/components/parameters/Currency'
+      responses:
+        '200':
+          description: iCalendar file with estimated dates
+  /api/budgets/suggestions:
+    get:
+      summary: Limits suggested from the last three months
+      parameters:
+      - $ref: '#/components/parameters/Currency'
+      responses:
+        '200':
+          description: '{ currency, suggestions }'
+  /api/incomes:
+    get:
+      summary: Income entries
+      responses:
+        '200':
+          description: Newest first
+    post:
+      summary: Add income
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Income'
+      responses:
+        '200':
+          description: The saved entry
+        '400':
+          description: Validation errors
+        '409':
+          description: Quota reached
+  /api/incomes/{id}:
+    put:
+      summary: Change an income entry
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Income'
+      responses:
+        '200':
+          description: Saved
+        '404':
+          description: Not found
+    delete:
+      summary: Delete an income entry
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Deleted
+        '404':
+          description: Not found
+  /api/goals:
+    get:
+      summary: Savings goals with entries, pace and expected date
+      responses:
+        '200':
+          description: Goals
+    post:
+      summary: Create a goal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Goal'
+      responses:
+        '200':
+          description: '{ id }'
+        '400':
+          description: Validation errors
+        '409':
+          description: Quota reached
+  /api/goals/{id}:
+    put:
+      summary: Change a goal
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Goal'
+      responses:
+        '200':
+          description: Saved
+        '404':
+          description: Not found
+    delete:
+      summary: Delete a goal and its entries
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Deleted
+        '404':
+          description: Not found
+  /api/goals/{id}/entries:
+    post:
+      summary: Put money aside, or take it out with a negative amount
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - amount
+              - date
+              properties:
+                amount:
+                  type: number
+                note:
+                  type: string
+                  maxLength: 500
+                date:
+                  type: string
+                  format: date-time
+      responses:
+        '200':
+          description: Saved
+        '400':
+          description: Zero amount, or more than was saved
+        '404':
+          description: Not found
+  /api/goals/{id}/entries/{entryId}:
+    delete:
+      summary: Delete a goal entry
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: entryId
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Deleted
+        '404':
+          description: Not found
+  /api/rules:
+    get:
+      summary: Category rules for imported charges
+      responses:
+        '200':
+          description: Rules
+    post:
+      summary: Add a rule; one with the same text and kind is replaced
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryRule'
+      responses:
+        '200':
+          description: '{ rule, matching }: how many recorded charges it fits'
+        '400':
+          description: Validation errors
+        '409':
+          description: Quota reached
+  /api/rules/{id}:
+    delete:
+      summary: Delete a rule
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Deleted
+        '404':
+          description: Not found
+  /api/rules/{id}/apply:
+    post:
+      summary: Refile recorded charges that fit the rule
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: '{ changed }'
+        '404':
+          description: Not found
+  /api/preferences:
+    put:
+      summary: Time zone and preferred currency
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                timeZone:
+                  type: string
+                  maxLength: 64
+                  description: IANA name
+                currency:
+                  type: string
+                  maxLength: 3
+      responses:
+        '200':
+          description: '{ timeZone, currency }'
+        '400':
+          description: Unknown zone or currency
+  /api/account/sessions:
+    get:
+      summary: Open sessions and recent security events
+      responses:
+        '200':
+          description: '{ sessions, events }'
+  /api/account/sessions/{id}:
+    delete:
+      summary: End one session
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Ended
+        '404':
+          description: Not found
+  /api/account/second-step/start:
+    post:
+      summary: Begin two-step sign-in
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Confirmation'
+      responses:
+        '200':
+          description: '{ secret, qrSize, qrPath }: an SVG path of the QR code'
+        '400':
+          description: Wrong password
+  /api/account/second-step/enable:
+    post:
+      summary: Turn it on with a first code
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - code
+              properties:
+                code:
+                  type: string
+                  maxLength: 10
+      responses:
+        '200':
+          description: '{ recoveryCodes }'
+        '400':
+          description: Wrong code
+  /api/account/second-step/disable:
+    post:
+      summary: Turn two-step sign-in off
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Confirmation'
+      responses:
+        '200':
+          description: 'Off'
+        '400':
+          description: Wrong password
+        '401':
+          description: Wrong code
+  /api/account/recovery-codes:
+    post:
+      summary: Replace the recovery codes
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Confirmation'
+      responses:
+        '200':
+          description: '{ recoveryCodes }'
+        '400':
+          description: Wrong password
+        '401':
+          description: Wrong code
+  /api/account/claim:
+    post:
+      summary: Turn the demo into an account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - username
+              - password
+              properties:
+                username:
+                  type: string
+                  maxLength: 50
+                password:
+                  type: string
+                  maxLength: 72
+                  minLength: 12
+                  description: At most 72 UTF-8 bytes; common passwords are refused
+                keepData:
+                  type: boolean
+                  description: Keep the sample data and your changes
+      responses:
+        '200':
+          description: '{ status, recoveryCodes }'
+        '400':
+          description: Validation errors or name taken
+        '409':
+          description: Not a demo
+  /api/account/export:
+    get:
+      summary: Everything the account holds, as JSON
+      responses:
+        '200':
+          description: JSON file without password, codes or tokens
+  /api/account/clear:
+    post:
+      summary: Delete all records and keep the account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Confirmation'
+      responses:
+        '200':
+          description: Cleared
+        '400':
+          description: Wrong password
+        '401':
+          description: Wrong code
+  /api/account/delete:
+    post:
+      summary: Delete the account and all its data
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Confirmation'
+      responses:
+        '200':
+          description: Deleted
+        '400':
+          description: Wrong password
+        '401':
+          description: Wrong code
 components:
   parameters:
     Currency:
@@ -622,9 +1386,9 @@ components:
           description: '3-50 chars: letters, digits, . _ -'
         password:
           type: string
-          minLength: 12
           maxLength: 72
-          description: 'New passwords: at most 72 UTF-8 bytes. Login also accepts bounded legacy passwords.'
+          minLength: 12
+          description: At most 72 UTF-8 bytes; common passwords are refused
       required:
       - username
       - password
@@ -670,6 +1434,14 @@ components:
           minLength: 1
           maxLength: 128
           description: Legacy login passwords are bounded before BCrypt verification
+        code:
+          type: string
+          maxLength: 24
+          description: Authenticator or recovery code; needed after a 401 with code second-factor-required
+        remember:
+          type: boolean
+          default: false
+          description: Stay signed in for 30 days instead of 8 hours
       required:
       - username
       - password
@@ -755,6 +1527,153 @@ components:
           type: string
           minLength: 1
           maxLength: 100
+    Confirmation:
+      type: object
+      required:
+      - password
+      properties:
+        password:
+          type: string
+          maxLength: 128
+        code:
+          type: string
+          maxLength: 24
+          description: Authenticator code, when two-step sign-in is on
+    Income:
+      type: object
+      required:
+      - amount
+      - currency
+      - source
+      - date
+      properties:
+        amount:
+          type: number
+          minimum: 0
+          exclusiveMinimum: true
+          maximum: 100000000
+          exclusiveMaximum: true
+        currency:
+          type: string
+          pattern: ^[A-Za-z]{3}$
+        source:
+          type: string
+          maxLength: 200
+        note:
+          type: string
+          maxLength: 500
+        date:
+          type: string
+          format: date-time
+    Goal:
+      type: object
+      required:
+      - name
+      - targetAmount
+      - currency
+      properties:
+        name:
+          type: string
+          maxLength: 100
+        targetAmount:
+          type: number
+          minimum: 0
+          exclusiveMinimum: true
+          maximum: 100000000
+          exclusiveMaximum: true
+        currency:
+          type: string
+          pattern: ^[A-Za-z]{3}$
+        deadline:
+          type: string
+          format: date-time
+          nullable: true
+    CategoryRule:
+      type: object
+      required:
+      - pattern
+      - matchKind
+      - category
+      properties:
+        pattern:
+          type: string
+          maxLength: 200
+        matchKind:
+          type: string
+          enum:
+          - exact
+          - starts
+          - contains
+        category:
+          type: string
+          maxLength: 100
+    DetectionSettings:
+      type: object
+      required:
+      - outlierDeviations
+      - merchantMultiple
+      - hikePercent
+      - duplicateMinutes
+      - nightStart
+      - nightEnd
+      - newMerchantMultiple
+      - burstCount
+      - disabledRules
+      properties:
+        outlierDeviations:
+          type: number
+          minimum: 2
+          maximum: 8
+          default: 3
+        merchantMultiple:
+          type: number
+          minimum: 1.5
+          maximum: 20
+          default: 4
+        hikePercent:
+          type: integer
+          minimum: 5
+          maximum: 200
+          default: 20
+        duplicateMinutes:
+          type: integer
+          minimum: 1
+          maximum: 1440
+          default: 10
+        nightStart:
+          type: integer
+          minimum: 0
+          maximum: 23
+          default: 1
+        nightEnd:
+          type: integer
+          minimum: 0
+          maximum: 23
+          default: 4
+          description: Included in full
+        newMerchantMultiple:
+          type: number
+          minimum: 2
+          maximum: 50
+          default: 5
+        burstCount:
+          type: integer
+          minimum: 3
+          maximum: 20
+          default: 4
+        disabledRules:
+          type: array
+          items:
+            type: string
+            enum:
+            - CAT_OUTLIER
+            - MERCHANT_SPIKE
+            - SUB_HIKE
+            - DUPLICATE
+            - BURST
+            - NEW_MERCHANT
+            - CAT_CHANGE
+            - NIGHT
   securitySchemes:
     cookieAuth:
       type: apiKey

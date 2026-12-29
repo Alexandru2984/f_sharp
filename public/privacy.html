@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Privacy · Finance Anomaly Detector</title>
+<meta name="description" content="What Finance Anomaly Detector stores about you, how long it is kept, who else is involved and how to download or delete it.">
+<link rel="canonical" href="https://f.micutu.com/privacy">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Finance Anomaly Detector">
+<meta property="og:title" content="What is stored, and for how long">
+<meta property="og:description" content="What Finance Anomaly Detector stores about you, how long it is kept, who else is involved and how to download or delete it.">
+<meta property="og:url" content="https://f.micutu.com/privacy">
+<meta property="og:image" content="https://f.micutu.com/images/share.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A bank statement with one charge of 389.00 marked in yellow">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#15171b" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/images/icon-180.png">
+<link rel="preload" href="/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/site.css">
+<script src="/js/theme.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-head ruled"><div class="wrap">
+<a class="brand" href="/"><img class="logo" src="/favicon.svg" alt="" width="30" height="30"><span>Finance Anomaly Detector</span></a>
+<nav aria-label="Main"><a class="optional" href="/how-it-works">How the checks work</a><a class="optional" href="/privacy" aria-current="page">Privacy</a><a class="optional" href="/docs">API</a><a href="/app">Open the app</a></nav>
+</div></header>
+<main id="main" class="wrap reading">
+<h1>What is stored, and for how long</h1>
+<p>The service stores what you type or import, and the little it needs to keep your account safe. It asks for no name, email address, phone number or bank login.</p>
+<section><h2>Your account</h2>
+<ul><li>The username you choose, and a bcrypt hash of your password. The password itself is not stored.</li>
+<li>Hashes of your recovery codes. If you turn on two-step sign-in, its secret is stored encrypted.</li>
+<li>A list of your open sessions and your last 50 security events: the time, the kind of browser and a shortened network address such as 203.0.113.*. You can see both in Settings.</li></ul></section>
+<section><h2>Your money</h2>
+<ul><li>The expenses, income, budgets, goals, category rules and settings you enter.</li>
+<li>When you import a file, its rows are kept for up to 15 minutes while you review them. The file itself is not kept.</li>
+<li>If you connect the C# Expense Tracker, a read-only copy of your subscriptions there and the access token, which is encrypted. You can disconnect at any time.</li></ul></section>
+<section><h2>The demo</h2>
+<p>Opening the demo creates a private copy with sample data and no name attached. It is erased after 24 hours, unless you turn it into an account.</p></section>
+<section><h2>Cookies and browser storage</h2>
+<ul><li>One cookie keeps you signed in: up to 8 hours without use, or 30 days if you ask to stay signed in.</li>
+<li>One cookie remembers that this browser has signed in before, so that somebody guessing your password elsewhere cannot lock you out.</li>
+<li>Your choice of light or dark, and the fact that you are signed in, are kept in the browser.</li></ul>
+<p>None of them is used for advertising or analytics. The pages load no scripts, fonts or images from other companies.</p></section>
+<section><h2>Who else is involved</h2>
+<ul><li>Traffic passes through Cloudflare, which protects the server and sees connections in order to do so.</li>
+<li>The web server writes ordinary access logs with your network address. They are deleted after 14 days.</li>
+<li>Backups are made every day. Those on the server are replaced after 14 days. Another copy is encrypted before it leaves the server and is kept on Google Drive.</li></ul>
+<p>Your data is not sold or shared, and nobody is paid to show you anything.</p></section>
+<section><h2>Taking it with you or erasing it</h2>
+<ul><li>Settings, Your data: download everything as one JSON file, or your expenses as CSV.</li>
+<li>In the same place you can clear all records or delete the account. Both take effect immediately.</li>
+<li>Deleted data remains in earlier backups. On the server they are gone within 14 days. The encrypted copies are kept longer and are used only to recover from the loss of the server.</li></ul></section>
+<section><h2>Security</h2>
+<p>Connections use HTTPS. Sessions can be ended from the server, sign-in attempts are limited, and changing the password signs out every other device. No service can promise that nothing will ever go wrong, so import only what you are comfortable storing here.</p></section>
+</main>
+<footer class="site-foot"><div class="wrap"><p>Finance Anomaly Detector</p><nav aria-label="Footer"><a href="/how-it-works">How the checks work</a><a href="/privacy">Privacy</a><a href="/docs">API</a><a href="/app">Sign in</a></nav></div></footer>
+</body>
+</html>

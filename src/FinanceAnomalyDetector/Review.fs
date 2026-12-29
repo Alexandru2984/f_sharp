@@ -100,7 +100,7 @@ module Review =
         let monthIncome = incomes |> List.filter (fun i -> i.Currency = currency && i.Date >= first && i.Date < first.AddMonths 1) |> List.sumBy (fun i -> i.Amount)
         let recentQuery : ExpenseQuery =
             { Page=1; PageSize=8; Category=None; Search=None; From=None; To=Some (now.Date.AddDays 1.0); Currency=None; MinAmount=None; MaxAmount=None; Sort="newest" }
-        {| currency=currency; month=month now; today=day now; daysInMonth=insights.DaysInMonth; dayOfMonth=now.Day
+        {| currency=currency; month=month now; previousMonth=month previousMonth; today=day now; daysInMonth=insights.DaysInMonth; dayOfMonth=now.Day
            expenseCount=expenses.Length; spent=insights.SpentToDate; previousSamePeriod=insights.PreviousSamePeriod
            changePercent=insights.ChangePercent; previousMonthTotal=(List.last previousDays); projected=max insights.ProjectedTotal floor
            daily=insights.Daily; previousCumulative=previousDays; income=monthIncome

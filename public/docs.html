@@ -1,139 +1,132 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>API documentation · Finance Anomaly Detector</title>
-    <meta name="description" content="Finance Anomaly Detector API: cookie authentication, expense import and export, spending insights, monthly budgets, recurring payments and anomaly detection.">
-    <link rel="canonical" href="https://f.micutu.com/docs">
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-    <link rel="stylesheet" href="/styles.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>API reference · Finance Anomaly Detector</title>
+<meta name="description" content="The HTTP API behind Finance Anomaly Detector: sign-in, expenses, CSV import, checks, budgets, goals and reports, with limits and an example.">
+<link rel="canonical" href="https://f.micutu.com/docs">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Finance Anomaly Detector">
+<meta property="og:title" content="API reference">
+<meta property="og:description" content="The HTTP API behind Finance Anomaly Detector: sign-in, expenses, CSV import, checks, budgets, goals and reports, with limits and an example.">
+<meta property="og:url" content="https://f.micutu.com/docs">
+<meta property="og:image" content="https://f.micutu.com/images/share.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A bank statement with one charge of 389.00 marked in yellow">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#15171b" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/images/icon-180.png">
+<link rel="preload" href="/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/site.css">
+<script src="/js/theme.js"></script>
 </head>
 <body>
-    <nav class="navbar">
-        <div class="container nav-container">
-            <div class="logo">Finance Anomaly Detector</div>
-            <div class="links">
-                <a href="/">App</a>
-            </div>
-        </div>
-    </nav>
-    <main class="container" style="padding: 2rem 0;">
-        <h1>API Documentation</h1>
-        <p>All <code>/api</code> endpoints except login/register require an authenticated cookie session. Unauthenticated requests receive <code>401</code>.
-           A machine-readable spec is available at <a href="/openapi.yaml">/openapi.yaml</a>.</p>
-        <p style="color: var(--text-secondary);">Creating, updating, deleting or importing expenses automatically re-runs anomaly detection in the background — no manual trigger needed.</p>
-        <p style="color: var(--text-secondary);">State-changing requests (POST/PUT/DELETE/PATCH) must be same-origin: a matching <code>Origin</code> or <code>Referer</code> header is required, otherwise the request is rejected with <code>403</code>. Auth and expensive endpoints are rate limited (<code>429</code> when exceeded).</p>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-head ruled"><div class="wrap">
+<a class="brand" href="/"><img class="logo" src="/favicon.svg" alt="" width="30" height="30"><span>Finance Anomaly Detector</span></a>
+<nav aria-label="Main"><a class="optional" href="/how-it-works">How the checks work</a><a class="optional" href="/privacy">Privacy</a><a class="optional" href="/docs" aria-current="page">API</a><a href="/app">Open the app</a></nav>
+</div></header>
+<main id="main" class="wrap reading">
+<h1>API reference</h1>
+<p>The application is a client of this HTTP API, so everything it does can be done with a script. The full description of every field is in the <a href="/openapi.yaml">OpenAPI file</a>.</p>
+<nav class="contents" aria-label="Contents"><a class="chip" href="#sign-in">Signing in</a><a class="chip" href="#expenses">Expenses</a><a class="chip" href="#import">Import</a><a class="chip" href="#checks">Checks</a><a class="chip" href="#reports">Overview and reports</a><a class="chip" href="#planning">Planning</a><a class="chip" href="#account">Account</a><a class="chip" href="#connection">C# Expense Tracker</a></nav>
+<section id="basics"><h2>Basics</h2>
+<ul><li>Sign-in sets a session cookie. Without it, every address except the sign-in ones answers 401.</li>
+<li>Requests that change something must carry the <code>Origin</code> of this site. Others get 403.</li>
+<li>Bodies are JSON with names in any letter case. Errors look like <code>{ "error": "…" }</code> or <code>{ "errors": ["…"] }</code>.</li>
+<li>Limits: 240 requests a minute in general, 15 a minute for imports, exports and account changes, 10 a minute for sign-in. Above them the answer is 429.</li>
+<li>Amounts of different currencies are never added. Where <code>currency</code> is left out, your most used one applies.</li>
+<li>Dates are wall-clock times without a zone, as printed on the statement.</li></ul>
+<pre tabindex="0" aria-label="Example"><code>SITE=https://f.micutu.com
+read -rsp 'Password: ' PASSWORD; export PASSWORD
 
-        <h2 style="margin-top: 2rem;">Auth</h2>
+jq -n '{username: "ana", password: env.PASSWORD}' |
+  curl -c jar -H "Origin: $SITE" -H 'Content-Type: application/json' -d @- $SITE/api/login
 
-        <h3>POST /api/register</h3>
-        <p>Create an account and sign in. Username: 3-50 chars (letters, digits, <code>.</code> <code>_</code> <code>-</code>); password: at least 12 characters, at most 72 UTF-8 bytes. Rate limited per IP.</p>
-        <div class="docs-code">
-{ "Username": "alex", "Password": "correct-horse-battery" }
-        </div>
-
-        <h3>POST /api/login &nbsp;/&nbsp; POST /api/logout</h3>
-        <p>Same body as register. Login is rate limited (10/min per IP; returns <code>429</code> beyond that).</p>
-
-        <p>All API responses use Cache-Control: no-store. Production requires HTTPS cookies. CSRF checks compare the complete origin, including scheme and port.</p>
-        <h3>GET /api/me</h3>
-        <p>Returns the current username.</p>
-
-        <h3>POST /api/account/change-password</h3>
-        <div class="docs-code">
-{ "OldPassword": "...", "NewPassword": "..." }
-        </div>
-
-        <h3>POST /api/account/revoke-sessions</h3><p>Signs out every device, including the current one. Changing a password revokes other sessions and renews the current session.</p>
-        <h3>GET /api/insights?currency=RON</h3><p>Current-month spending through today, daily average, month-end estimate, comparison with the same period last month, no-spend days, weekday totals and recently active recurring charges. Future-dated transactions are excluded from the forecast. Days are UTC calendar days.</p>
-        <h2 style="margin-top:2rem;">C# subscription integration</h2>
-        <p>Open Integrations in Finance. Create a personal read-only token in C# Expense Tracker account settings, then paste it into Finance. No passwords, browser cookies or automatic account mapping are shared.</p>
-        <p><code>GET /api/integrations/csharp</code> shows the saved snapshot and planning alerts. <code>POST /api/integrations/csharp/connect</code> accepts <code>{ token }</code>; <code>POST /api/integrations/csharp/sync</code> refreshes it (30-second cooldown). <code>DELETE /api/integrations/csharp</code> removes the local connection and imported plans. Revoke the token in C# to invalidate other copies.</p>
-        <p>Amounts stay separate by currency; annual payments enter scheduled cashflow in full. No actual expenses are created. A rejected upstream token returns <code>424</code>, preserving the independent Finance login. Snapshot failures retain the previous data with a visible status.</p>
-        <h2 style="margin-top: 2rem;">Expenses</h2>
-
-        <h3>GET /api/expenses</h3>
-        <p>Paginated listing. Query params: <code>currency</code>, <code>minAmount</code>, <code>maxAmount</code>, <code>sort</code> (newest, oldest, amount-desc, amount-asc), <code>page</code> (default 1), <code>pageSize</code> (default 50, max 200), <code>category</code>, <code>search</code> (merchant/description substring), <code>from</code>, <code>to</code> (dates; a bare <code>to</code> date is inclusive). Returns <code>{ items, total, page, pageSize }</code>.</p>
-
-        <h3>POST /api/expenses</h3>
-        <div class="docs-code">
-{
-    "Amount": 100.50,
-    "Currency": "USD",
-    "Category": "Groceries",
-    "Merchant": "Walmart",
-    "Description": "Weekly groceries",
-    "Date": "2026-05-03T10:00:00Z"
-}
-        </div>
-
-        <h3>PUT /api/expenses/{id}</h3>
-        <p>Full update with the same body as POST. <code>404</code> if the expense doesn't exist or belongs to another user.</p>
-
-        <h3>DELETE /api/expenses/{id}</h3>
-        <p>Deletes the expense and any anomalies linked to it.</p>
-
-        <h3>POST /api/expenses/import-csv</h3>
-        <p>Multipart form upload (<code>file</code>). Headers (case-insensitive): Date, Amount, Currency, Category, Merchant, Description. Limits: 5 MB, 10,000 rows. Invalid rows are skipped and reported with row numbers.</p>
-
-        <h3>GET /api/expenses/export</h3>
-        <p>Downloads RFC 4180 CSV using the same filters and sort order as the expenses endpoint; pagination is ignored.</p>
-
-        <h2 style="margin-top: 2rem;">Anomalies</h2>
-
-        <h3>POST /api/anomalies/run</h3>
-        <p>Re-evaluates every rule over your full history. Anomalies you dismissed stay dismissed (matched by expense + rule).</p>
-
-        <h3>GET /api/anomalies</h3>
-        <p>Open (unresolved) anomalies, newest first.</p>
-
-        <h3>PATCH /api/anomalies/{id}/resolve</h3>
-        <p>Dismisses an anomaly permanently.</p>
-
-        <h2 style="margin-top: 2rem;">Insights</h2>
-
-        <h3>GET /api/stats &nbsp;/&nbsp; /api/categories &nbsp;/&nbsp; /api/trends</h3>
-        <p>Dashboard aggregates: headline stats, per-category totals, monthly trend series. All accept <code>?currency=</code>; money totals never mix currencies and default to your most used one.</p>
-
-        <h3>GET /api/currencies</h3>
-        <p>Transaction count and total per currency, most used first.</p>
-
-        <h3>GET /api/reports/monthly?month=yyyy-MM</h3>
-        <p>Monthly report: total, transaction count, previous-month comparison, per-category share, top 5 merchants, anomaly count. Defaults to the current month; accepts <code>?currency=</code>.</p>
-
-        <h3>POST /api/demo-data</h3>
-        <p>Seeds a five-month sample dataset (subscriptions with a price hike, a duplicate charge, a night purchase, an outlier, a EUR trip) plus three budgets, then runs detection. Only works on an empty account; returns <code>409</code> otherwise.</p>
-
-        <h3>GET /api/recurring</h3>
-        <p>Detected recurring charges: merchant, dominant category, average amount, occurrences, months active.</p>
-
-        <h2 style="margin-top: 2rem;">Budgets</h2>
-
-        <h3>GET /api/budgets &nbsp;/&nbsp; POST /api/budgets &nbsp;/&nbsp; DELETE /api/budgets/{category}</h3>
-        <div class="docs-code">
-{ "Category": "Groceries", "LimitAmount": 500 }
-        </div>
-
-        <h2 style="margin-top: 2rem;">Detection Rules</h2>
-        <ul>
-            <li><strong>CAT_OUTLIER:</strong> z-score ≥ 3 against the category history (needs 5+ samples; 3x-average fallback for 3-4).</li>
-            <li><strong>MERCHANT_SPIKE:</strong> over 4x the merchant's average.</li>
-            <li><strong>CAT_CHANGE:</strong> merchant used in an unusual category.</li>
-            <li><strong>DUPLICATE:</strong> same merchant and amount within 10 minutes; only the later charge is flagged.</li>
-            <li><strong>SUB_HIKE:</strong> a stable recurring charge priced 20%+ above its usual amount.</li>
-            <li><strong>NIGHT:</strong> transactions between 1 AM and 4 AM.</li>
-        </ul>
-
-        <h2 style="margin-top: 2rem;">Example</h2>
-        <div class="docs-code">
-curl -c jar -X POST localhost:5000/api/login \
-  -H 'Content-Type: application/json' \
-  -d '{"username":"alex","password":"..."}'
-
-curl -b jar -X POST localhost:5000/api/anomalies/run
-        </div>
-    </main>
-<p class="container fine-print">Budget writes require a three-letter currency alongside category and limitAmount. Deleting a budget uses ?currency=RON (legacy default: USD). Recurring charges include currency and nextExpectedDate; dates are estimates.</p>
+curl -b jar "$SITE/api/expenses?from=2026-12-01&amp;sort=amount-desc"
+curl -b jar $SITE/api/anomalies</code></pre></section>
+<section id="sign-in"><h2>Signing in</h2><div class="table api"><table><thead><tr><th scope="col">Request</th><th scope="col">What it does</th></tr></thead><tbody>
+<tr><th scope="row"><code>POST /api/register</code></th><td>Create an account. Answers with eight recovery codes, shown only once.</td></tr>
+<tr><th scope="row"><code>POST /api/login</code></th><td>Sign in. Send <code>code</code> too after an answer with <code>second-factor-required</code>.</td></tr>
+<tr><th scope="row"><code>POST /api/recover</code></th><td>Set a new password with a recovery code.</td></tr>
+<tr><th scope="row"><code>POST /api/guest</code></th><td>Open a private demo for 24 hours.</td></tr>
+<tr><th scope="row"><code>POST /api/logout</code></th><td>End this session.</td></tr>
+<tr><th scope="row"><code>GET /api/me</code></th><td>Who is signed in, with time zone and currency.</td></tr>
+</tbody></table></div></section>
+<section id="expenses"><h2>Expenses</h2><div class="table api"><table><thead><tr><th scope="col">Request</th><th scope="col">What it does</th></tr></thead><tbody>
+<tr><th scope="row"><code>GET /api/expenses</code></th><td>Pages of expenses. Filters: <code>search</code>, <code>category</code>, <code>currency</code>, <code>from</code>, <code>to</code>, <code>minAmount</code>, <code>maxAmount</code>, <code>sort</code>, <code>page</code>, <code>pageSize</code> up to 200.</td></tr>
+<tr><th scope="row"><code>POST /api/expenses</code></th><td>Add one.</td></tr>
+<tr><th scope="row"><code>GET, PUT, DELETE /api/expenses/{id}</code></th><td>Read, change or delete one.</td></tr>
+<tr><th scope="row"><code>POST /api/expenses/bulk</code></th><td>Delete or refile up to 500 at once.</td></tr>
+<tr><th scope="row"><code>GET /api/expenses/export</code></th><td>CSV with the same filters.</td></tr>
+<tr><th scope="row"><code>POST /api/categories/rename</code></th><td>Rename a category everywhere, or merge two.</td></tr>
+</tbody></table></div></section>
+<section id="import"><h2>Import</h2><div class="table api"><table><thead><tr><th scope="col">Request</th><th scope="col">What it does</th></tr></thead><tbody>
+<tr><th scope="row"><code>POST /api/imports/inspect</code></th><td>Read the columns of a CSV file and any remembered layout.</td></tr>
+<tr><th scope="row"><code>POST /api/imports/preview</code></th><td>Read every row with the chosen columns, without saving.</td></tr>
+<tr><th scope="row"><code>POST /api/imports/{id}/commit</code></th><td>Save the chosen rows.</td></tr>
+<tr><th scope="row"><code>POST /api/imports/{id}/undo</code></th><td>Take an import back. Rows you edited since are kept.</td></tr>
+<tr><th scope="row"><code>GET /api/imports</code></th><td>Earlier imports.</td></tr>
+<tr><th scope="row"><code>GET, DELETE /api/imports/{id}</code></th><td>Read or discard a preview.</td></tr>
+<tr><th scope="row"><code>POST /api/expenses/import-csv</code></th><td>Import a file with the standard headers in one step.</td></tr>
+</tbody></table></div></section>
+<section id="checks"><h2>Checks</h2><div class="table api"><table><thead><tr><th scope="col">Request</th><th scope="col">What it does</th></tr></thead><tbody>
+<tr><th scope="row"><code>GET /api/anomalies</code></th><td>Open findings. Add <code>status=dismissed</code> for the others.</td></tr>
+<tr><th scope="row"><code>POST /api/anomalies/run</code></th><td>Check the whole history now. This also happens by itself after every change.</td></tr>
+<tr><th scope="row"><code>PATCH /api/anomalies/{id}/resolve</code></th><td>Dismiss a finding for good.</td></tr>
+<tr><th scope="row"><code>PATCH /api/anomalies/{id}/reopen</code></th><td>Open it again.</td></tr>
+<tr><th scope="row"><code>POST /api/anomalies/{id}/mute</code></th><td>Stop that check for that merchant.</td></tr>
+<tr><th scope="row"><code>POST /api/anomalies/resolve-all</code></th><td>Dismiss all open findings.</td></tr>
+<tr><th scope="row"><code>GET, PUT /api/detection</code></th><td>Read or save the limits.</td></tr>
+<tr><th scope="row"><code>POST /api/detection/preview</code></th><td>Count what other limits would find.</td></tr>
+<tr><th scope="row"><code>DELETE /api/detection/mutes/{id}</code></th><td>Turn a stopped check on again.</td></tr>
+</tbody></table></div></section>
+<section id="reports"><h2>Overview and reports</h2><div class="table api"><table><thead><tr><th scope="col">Request</th><th scope="col">What it does</th></tr></thead><tbody>
+<tr><th scope="row"><code>GET /api/overview</code></th><td>This month, its forecast, upcoming bills, budgets and goals.</td></tr>
+<tr><th scope="row"><code>GET /api/insights</code></th><td>Forecast, daily average and spending by weekday.</td></tr>
+<tr><th scope="row"><code>GET /api/reports/monthly</code></th><td>One month, with <code>month=2026-12</code>.</td></tr>
+<tr><th scope="row"><code>GET /api/reports/yearly</code></th><td>One year, with <code>year=2026</code>.</td></tr>
+<tr><th scope="row"><code>GET /api/cashflow</code></th><td>Income and spending in the last twelve months.</td></tr>
+<tr><th scope="row"><code>GET /api/merchants</code></th><td>All merchants.</td></tr>
+<tr><th scope="row"><code>GET /api/merchants/detail</code></th><td>One merchant, with <code>name=</code>.</td></tr>
+<tr><th scope="row"><code>GET /api/recurring</code></th><td>Recurring charges with the next expected date.</td></tr>
+<tr><th scope="row"><code>GET /api/recurring/calendar.ics</code></th><td>The same as a calendar file.</td></tr>
+<tr><th scope="row"><code>GET /api/stats, /api/categories, /api/trends, /api/currencies</code></th><td>Totals by category, month and currency.</td></tr>
+</tbody></table></div></section>
+<section id="planning"><h2>Planning</h2><div class="table api"><table><thead><tr><th scope="col">Request</th><th scope="col">What it does</th></tr></thead><tbody>
+<tr><th scope="row"><code>GET, POST /api/budgets</code></th><td>Limits per category and currency.</td></tr>
+<tr><th scope="row"><code>DELETE /api/budgets/{category}</code></th><td>Remove one. Give its <code>currency</code>.</td></tr>
+<tr><th scope="row"><code>GET /api/budgets/suggestions</code></th><td>Limits based on the last three months.</td></tr>
+<tr><th scope="row"><code>GET, POST /api/incomes</code></th><td>Income entries. PUT and DELETE take the id.</td></tr>
+<tr><th scope="row"><code>GET, POST /api/goals</code></th><td>Savings goals. PUT and DELETE take the id.</td></tr>
+<tr><th scope="row"><code>POST /api/goals/{id}/entries</code></th><td>Put money aside, or take it out with a negative amount.</td></tr>
+<tr><th scope="row"><code>GET, POST /api/rules</code></th><td>Rules that choose the category of imported charges.</td></tr>
+<tr><th scope="row"><code>POST /api/rules/{id}/apply</code></th><td>Refile charges already recorded.</td></tr>
+</tbody></table></div></section>
+<section id="account"><h2>Account</h2><div class="table api"><table><thead><tr><th scope="col">Request</th><th scope="col">What it does</th></tr></thead><tbody>
+<tr><th scope="row"><code>GET /api/account/sessions</code></th><td>Open sessions and security events. DELETE with an id ends one.</td></tr>
+<tr><th scope="row"><code>POST /api/account/revoke-sessions</code></th><td>Sign out everywhere.</td></tr>
+<tr><th scope="row"><code>POST /api/account/change-password</code></th><td>Change the password. Other sessions end.</td></tr>
+<tr><th scope="row"><code>POST /api/account/second-step/start, enable, disable</code></th><td>Two-step sign-in.</td></tr>
+<tr><th scope="row"><code>POST /api/account/recovery-codes</code></th><td>New recovery codes.</td></tr>
+<tr><th scope="row"><code>POST /api/account/claim</code></th><td>Turn the demo into an account.</td></tr>
+<tr><th scope="row"><code>PUT /api/preferences</code></th><td>Time zone and currency.</td></tr>
+<tr><th scope="row"><code>GET /api/account/export</code></th><td>Everything as one JSON file.</td></tr>
+<tr><th scope="row"><code>POST /api/account/clear, /api/account/delete</code></th><td>Delete all records, or the account.</td></tr>
+<tr><th scope="row"><code>POST /api/demo-data</code></th><td>Fill an empty account with sample data.</td></tr>
+</tbody></table></div></section>
+<section id="connection"><h2>C# Expense Tracker</h2><div class="table api"><table><thead><tr><th scope="col">Request</th><th scope="col">What it does</th></tr></thead><tbody>
+<tr><th scope="row"><code>POST /api/integrations/csharp/connect</code></th><td>Connect with a personal read-only token from that application.</td></tr>
+<tr><th scope="row"><code>GET /api/integrations/csharp</code></th><td>Planned subscriptions and price alerts.</td></tr>
+<tr><th scope="row"><code>POST /api/integrations/csharp/sync</code></th><td>Refresh the copy. Once every 30 seconds.</td></tr>
+<tr><th scope="row"><code>DELETE /api/integrations/csharp</code></th><td>Disconnect and delete the copy.</td></tr>
+</tbody></table></div></section>
+</main>
+<footer class="site-foot"><div class="wrap"><p>Finance Anomaly Detector</p><nav aria-label="Footer"><a href="/how-it-works">How the checks work</a><a href="/privacy">Privacy</a><a href="/docs">API</a><a href="/app">Sign in</a></nav></div></footer>
 </body>
 </html>

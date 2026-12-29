@@ -21,7 +21,8 @@ module Playground =
             charge (38m + decimal (week * 7 % 23) + 0.40m) "Corner Market" "Groceries" (at d 18 (week * 11 % 60))
             charge (2.40m * decimal (1 + week % 3)) "City Transit" "Transport" (at (d.AddDays 2.0) 8 11)
             if week % 2 = 0 then charge (19m + decimal (week * 5 % 16)) "Luna Bistro" "Eating out" (at (d.AddDays 3.0) 19 40)
-          for back in 0 .. 5 do
+          // This month's charge is the one the visitor changes.
+          for back in 1 .. 5 do
             charge 11.99m "Streamly" "Subscriptions" (at (DateTime(2026, 11, 27).AddMonths -back) 9 0)
           charge 47.20m "Corner Market" "Groceries" (at (DateTime(2026, 11, 24)) 17 42)
           charge 2.40m "City Transit" "Transport" (at (DateTime(2026, 11, 25)) 8 11)

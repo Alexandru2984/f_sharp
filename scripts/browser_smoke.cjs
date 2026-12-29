@@ -1,152 +1,231 @@
 'use strict';
-// Real browser checks against a throwaway application/database, never the public deployment.
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const net = require('node:net');
-const { spawn } = require('node:child_process');
-const assert = require('node:assert/strict');
-const AxeBuilder = require('@axe-core/playwright').default;
+// The public pages and the application as a person uses them, on a desktop and on two phones.
+const { browserSuite, password, totp } = require('./browser_app.cjs');
 
-(async () => {
-    const root = path.resolve(__dirname, '..');
-    const assembly = path.resolve(process.argv[2] || 'src/FinanceAnomalyDetector/bin/Debug/net10.0/FinanceAnomalyDetector.dll');
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(),'finance-browser-'));
-    const port = await new Promise(resolve => { const socket=net.createServer(); socket.listen(0,'127.0.0.1',() => { const p=socket.address().port; socket.close(() => resolve(p)); }); });
-    const base = `http://127.0.0.1:${port}`;
-    const service = spawn(process.env.DOTNET_BIN || 'dotnet',[assembly], { cwd:tmp, env:{ ...process.env, DB_PATH:path.join(tmp,'test.db'), KEYS_DIR:path.join(tmp,'keys'), PUBLIC_DIR:path.join(root,'public'), ALLOWED_ORIGINS:base, ASPNETCORE_URLS:base, ADMIN_USERNAME:'', ADMIN_PASSWORD:'', CSHARP_INTEGRATION_ENABLED:'false' }, stdio:'ignore' });
-    let browser;
-    let checks=0;
-    const check=(value,message) => { assert.ok(value,message); checks++; };
-    try {
-        for(let attempt=0;attempt<100;attempt++) {
-            try { const response=await fetch(base+'/health'); if(response.ok) break; } catch {}
-            if(attempt===99) throw new Error('Isolated server did not start');
-            await new Promise(resolve=>setTimeout(resolve,100));
-        }
-        browser = await chromium.launch({headless:true});
-        for (const viewport of [{width:1440,height:1000},{width:390,height:844},{width:320,height:740}]) {
-            const context = await browser.newContext({viewport, reducedMotion:'reduce'});
-            const page = await context.newPage();
-            const errors=[];
-            page.on('pageerror',error=>errors.push(error.message));
-            const navigate=async name => {
-                if(await page.locator('#menu-toggle').isVisible() && !await page.locator('.navbar').evaluate(el=>el.classList.contains('menu-open'))) await page.locator('#menu-toggle').click();
-                await page.locator(`#main-navigation [data-page="${name}"]`).click();
-                await page.waitForFunction(name=>app.currentPage===name && document.getElementById('app-content').getAttribute('aria-busy')==='false',name);
-                check(await page.locator('#app-content h1').count()===1,`${name} has one main heading`);
-                check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`${name} fits ${viewport.width}px`);
-                const accessibility = await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
-                check(accessibility.violations.length===0,`${name} accessibility: ${accessibility.violations.map(v=>v.id+': '+v.nodes.map(n=>n.target.join(' ')).join(', ')).join('; ')}`);
-            };
-            await page.goto(base);
-            await page.locator('[data-form="login"]').waitFor();
-            await page.locator('[data-action="toggle-register"]').click();
-            await page.locator('[name="username"]').fill(`browser_${viewport.width}`);
-            await page.locator('[name="password"]').fill('browser-test-passphrase');
-            await page.locator('[data-form="register"] button[type="submit"]').click();
-            await page.locator('[data-action="load-demo"]').waitFor();
-            await page.locator('[data-action="load-demo"]').click();
-            await page.locator('#trendChart').waitFor();
-            await navigate('insights');
-            check(await page.locator('#dailyChart').count()===1,'daily chart rendered');
-            await page.locator('#spending-target').fill('2000');
-            check((await page.locator('#target-result').innerText()).length>10,'planner updates');
-            const plannedAllowance = await page.evaluate(()=>{
-                const previous=app.state.insights;
-                app.state.insights={...previous,currency:'EUR',spentToDate:100,daysRemaining:10,plannedRemainingThisMonth:200};
-                app.updateSpendingTarget(1000);
-                const text=document.getElementById('target-result').textContent;
-                app.state.insights=previous;app.updateSpendingTarget(document.getElementById('spending-target').value);
-                return text;
-            });
-            check(/70[.,]00 EUR per remaining day/.test(plannedAllowance),'daily allowance reserves imported scheduled payments');
-            await navigate('subscriptions');
-            check(await page.locator('.subscription-card').count()>0,'recurring patterns rendered');
-            await navigate('budgets');
-            await page.locator('[data-form="budget"] [name="category"]').fill('Mobile budget');
-            await page.locator('[data-form="budget"] [name="limit"]').fill('250');
-            await page.locator('[data-form="budget"] button[type="submit"]').click();
-            await page.getByText('Mobile budget',{exact:true}).waitFor();
-            await navigate('expenses');
-            await page.locator('[name="search"]').fill('Netflix');
-            await page.locator('[data-form="expense-filters"] button[type="submit"]').click();
-            await page.waitForFunction(()=>document.getElementById('app-content').getAttribute('aria-busy')==='false');
-            check((await page.locator('tbody').innerText()).includes('Netflix'),'expense search applied');
-            await page.locator('[data-action="edit-expense"]').first().click();
-            check(await page.locator('#modal').getAttribute('aria-modal')==='true','modal semantics');
-            check(await page.locator('#app-content').evaluate(el=>el.inert),'background inert while editing');
-            await page.keyboard.press('Escape');
-            check(await page.locator('#modal-backdrop').evaluate(el=>el.classList.contains('hidden')),'Escape closes modal');
-            await navigate('reports');
-            await navigate('import');
-            await page.locator('.import-manual summary').click();
-            await page.locator('[data-form="manual-expense"] [name="merchant"]').fill('<img src=x onerror=alert(1)>');
-            await page.locator('[data-form="manual-expense"] [name="amount"]').fill('14.50');
-            await page.locator('[data-form="manual-expense"] [name="category"]').fill('Groceries');
-            await page.locator('[data-form="manual-expense"] button[type="submit"]').click();
-            await page.getByText('Expense saved.',{exact:true}).waitFor();
-            await navigate('expenses');
-            await page.locator('[data-action="clear-filters"]').click();
-            await page.getByText('<img src=x onerror=alert(1)>',{exact:true}).waitFor();
-            check(await page.locator('#app-content img').count()===0,'merchant text is escaped');
-            await navigate('account');
-            check(await page.locator('[data-action="revoke-sessions"]').count()===1,'global sign-out available');
-            // Exercise connector UI with a synthetic provider contract, never a real account token.
-            const testSource='00000001-0000-0000-0000-000000000000';
-            const due=new Date();due.setDate(due.getDate()+2);
-            const planned={ sourceId:testSource,name:'Studio <script>not executable</script>',cost:120,currency:'EUR',billingPeriod:'Yearly',nextBillingDate:due.toISOString().slice(0,10)+'T00:00:00',category:'Software',isActive:true,updatedAt:new Date().toISOString() };
-            const providerView={ connection:{available:true,connected:false,state:'disconnected',lastSyncedAt:null,tokenExpiresAt:null,subscriptionCount:0},summary:{currency:'EUR',monthlyEquivalent:10,annualEquivalent:120,remainingThisMonth:120,activeCount:1,upcoming:[{sourceId:testSource,name:planned.name,cost:120,currency:'EUR',dueDate:planned.nextBillingDate,matchedExpenseId:null}],alerts:[{sourceId:testSource,kind:'price-increase',severity:'high',message:'Studio increased from 100 to 120 EUR.'}]},subscriptions:[] };
-            await page.route('**/api/integrations/csharp**',async route=>{
-                const req=route.request();let data=providerView;
-                if(req.method()==='POST') {
-                    providerView.connection={...providerView.connection,connected:true,state:'ok',lastSyncedAt:new Date().toISOString(),tokenExpiresAt:new Date(Date.now()+86400000).toISOString(),subscriptionCount:1};providerView.subscriptions=[planned];
-                } else if(req.method()==='DELETE') {
-                    if(req.url().includes('/alerts/')) providerView.summary.alerts=[];
-                    else { providerView.connection.connected=false;providerView.connection.state='disconnected';providerView.subscriptions=[]; }
-                    data={status:'success'};
-                }
-                await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(data)});
-            });
-            const countBefore = await page.evaluate(async()=> (await (await fetch('/api/expenses')).json()).total);
-            await page.locator('#app-content [data-page="integrations"]').click();
-            await page.locator('[data-form="csharp-connect"]').waitFor();
-            await page.locator('#csharp-token').fill('fin_'+'a'.repeat(43));
-            await page.locator('[data-form="csharp-connect"] button[type="submit"]').click();
-            await page.getByText('Connected',{exact:true}).waitFor();
-            check(await page.locator('#app-content script').count()===0,'planned subscription names are escaped');
-            check(await page.evaluate(()=>!JSON.stringify(localStorage).includes('fin_')),'connector credentials never reach localStorage');
-            check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'connector fits mobile viewport');
-            const connectorAccessibility=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
-            check(connectorAccessibility.violations.length===0,'connector WCAG: '+connectorAccessibility.violations.map(v=>v.id).join(', '));
-            await page.locator('[data-action="csharp-dismiss-price"]').click();
-            await page.waitForFunction(()=>document.querySelectorAll('[data-action="csharp-dismiss-price"]').length===0);
-            await page.locator('[data-action="csharp-sync"]').click();
-            await page.waitForFunction(()=>document.getElementById('app-content').getAttribute('aria-busy')==='false');
-            page.once('dialog',dialog=>dialog.accept());
-            await page.locator('[data-action="csharp-disconnect"]').click();
-            await page.getByText('Not connected',{exact:true}).waitFor();
-            const countAfter=await page.evaluate(async()=> (await (await fetch('/api/expenses')).json()).total);
-            check(countBefore===countAfter,'subscription synchronization never creates actual expenses');
-            await page.unroute('**/api/integrations/csharp**');
-            await navigate('account');
-            await page.locator('#theme-toggle').click();
-            check(await page.locator('html').getAttribute('data-theme')==='light','theme switches');
-            await page.waitForFunction(()=>document.getElementById('app-content').getAttribute('aria-busy')==='false');
-            await navigate('dashboard');
-            fs.mkdirSync(path.join(root,'.artifacts'),{recursive:true});
-            await page.screenshot({path:path.join(root,'.artifacts',`dashboard-${viewport.width}.png`),fullPage:true});
-            await page.screenshot({path:path.join(root,'.artifacts',`viewport-${viewport.width}.png`)});
-            check(errors.length===0,`no browser exceptions: ${errors.join('; ')}`);
-            await context.close();
-        }
-        console.log(`PASS: ${checks} browser assertions across desktop, 390px and 320px; disposable demo accounts only`);
-    } finally {
-        if(browser) await browser.close();
-        service.kill('SIGTERM');
-        await Promise.race([new Promise(resolve=>service.once('exit',resolve)),new Promise(resolve=>setTimeout(resolve,5000))]);
-        if(service.exitCode===null) service.kill('SIGKILL');
-        fs.rmSync(tmp,{recursive:true,force:true});
+const hostile = '<img src=x onerror="document.title=1">';
+const pages = ['overview', 'expenses', 'alerts', 'alerts?tab=dismissed', 'plan', 'recurring', 'reports?tab=month', 'reports?tab=year', 'reports?tab=cashflow', 'reports?tab=merchants',
+    'merchant?name=Lidl', 'import', 'settings?tab=account', 'settings?tab=security', 'settings?tab=detection', 'settings?tab=categories', 'settings?tab=connection', 'settings?tab=data'];
+
+async function publicPages({ base, check, app, open, shot }) {
+    const page = await open(), { sound } = app(page);
+    for (const address of ['/', '/how-it-works', '/privacy', '/docs', '/404-please']) {
+        await page.goto(base + address);
+        await sound(address, true);
     }
-})().catch(error=>{ console.error(error); process.exitCode=1; });
+    await page.goto(base + '/');
+    await shot(page, 'landing');
+    const verdict = page.locator('#verdict'), written = (await verdict.innerText()).trim();
+    const example = async (name, expected) => {
+        await page.locator(`[data-example="${name}"]`).click();
+        await verdict.getByText(expected).first().waitFor();
+    };
+    await example('normal', 'Nothing odd');
+    check(await page.locator('.sum.flagged').count() === 0, 'a normal charge is not marked');
+    await example('spike', 'Unusual for the merchant');
+    check((await verdict.innerText()).trim() === written, 'the verdict written into the page is what the engine says');
+    await example('hike', 'Price increase');
+    await example('twice', 'Charged twice');
+    await example('night', 'Night charge');
+    await example('first', 'Large first charge');
+    await page.locator('#try [name="sum"]').fill('0');
+    await verdict.getByText('Enter an amount').waitFor();
+    await page.goto('about:blank');
+    await page.goto(base + '/#budgets');
+    await page.waitForURL(/\/app#budgets$/);
+    check(await page.locator('h1').innerText() === 'Sign in', 'an old bookmark leads to the sign-in page');
+}
+
+async function openDemo({ base, app, open }) {
+    const page = await open();
+    await page.goto(base + '/');
+    await page.locator('[data-demo]').first().click();
+    await page.locator('.overview .chart svg').waitFor();
+    await app(page).settled();
+    return page;
+}
+
+async function everyPage(tools) {
+    const page = await openDemo(tools), { go, sound } = tools.app(page);
+    await tools.shot(page, 'overview');
+    for (const address of pages) {
+        await go(address);
+        await sound(address, true);
+    }
+}
+
+async function demo(tools) {
+    const { width, check, app } = tools, page = await openDemo(tools), { go, settled, said } = app(page);
+
+    // Text a person types is always shown as text.
+    await go('overview');
+    await page.keyboard.press('n');
+    await page.locator('#entry-amount').fill('12.50');
+    await page.locator('#entry-merchant').fill(hostile);
+    await page.locator('#entry-category').fill(hostile);
+    await page.locator('#entry-description').fill(hostile);
+    await page.locator('dialog [type="submit"]').click();
+    await said('Added 12.50');
+    for (const address of ['overview', 'expenses', 'reports?tab=merchants', `merchant?name=${encodeURIComponent(hostile)}`, 'settings?tab=categories']) {
+        await go(address);
+        if (!address.startsWith('settings')) await page.locator('#main', { hasText: '<img src=x' }).waitFor();
+        check(await page.locator('#main img').count() === 0, `${address} does not turn it into markup`);
+    }
+
+    // Quick entry knows the usual category and currency.
+    await page.keyboard.press('Control+k');
+    await page.locator('#search-text').fill('18.40 lidl');
+    await page.keyboard.press('Enter');
+    check(await page.locator('#entry-merchant').inputValue() === 'Lidl' && await page.locator('#entry-category').inputValue() === 'Groceries', 'quick entry fills in what is known');
+    await page.locator('dialog [type="submit"]').click();
+    await said('Added 18.40');
+    await page.keyboard.press('Control+k');
+    await page.locator('#search-text').fill('netfl');
+    await page.keyboard.press('Enter');
+    await page.locator('.page.merchant h1', { hasText: 'Netflix' }).waitFor();
+
+    // Alerts can be dismissed, put back and stopped for a merchant.
+    await go('alerts');
+    const cards = page.locator('.alert'), before = await cards.count();
+    check(before >= 5, 'the sample data contains surprises');
+    await cards.first().locator('[data-act="resolve"]').click();
+    await said('Dismissed');
+    await page.waitForFunction(count => document.querySelectorAll('.alert').length === count, before - 1);
+    await page.locator('.toast button').click();
+    await page.waitForFunction(count => document.querySelectorAll('.alert').length === count, before);
+    await page.locator('.alert', { hasText: 'Charged twice' }).locator('[data-act="mute"]').click();
+    await said('is off for TechWorld');
+    await go('settings?tab=detection');
+    await page.locator('[data-unmute]').click();
+    await said('on again');
+    await page.locator('[name="SUB_HIKE"]').uncheck();
+    await page.locator('[data-count="SUB_HIKE"]', { hasText: 'off' }).waitFor();
+    await page.locator('#checks [type="submit"]').click();
+    await said('Saved');
+    await go('alerts');
+    check(await page.locator('.alert', { hasText: 'Price increase' }).count() === 0, 'a check that is off finds nothing');
+
+    // Filters, several expenses at once, and undo after deleting.
+    await go('expenses');
+    await page.locator('.search-line input').fill('lidl');
+    await page.locator('.search-line button').click();
+    await page.locator('.active-filters').waitFor();
+    await settled();
+    check((await page.locator('.entry strong').allInnerTexts()).every(name => name === 'Lidl'), 'search finds only the merchant');
+    await page.locator('[data-select]').click();
+    await page.locator('[name="pick"]').nth(0).check();
+    await page.locator('[name="pick"]').nth(1).check();
+    await page.locator('[data-bulk="categorize"]').click();
+    await page.locator('#bulk-category').fill('Household');
+    await page.locator('dialog [type="submit"]').click();
+    await said('2 expenses moved to Household');
+    await settled();
+    const total = await page.locator('.list-head p').first().innerText();
+    await page.locator('[data-expense]').first().click();
+    await page.locator('dialog [data-delete]').click();
+    await said('Deleted');
+    await page.locator('.toast button').click();
+    await page.waitForFunction(text => document.querySelector('.list-head p').innerText === text, total);
+
+    // Planning and reports.
+    await go('plan');
+    await page.locator('[data-idea]').first().click();
+    await page.locator('dialog [type="submit"]').click();
+    await said('saved');
+    await page.locator('[data-goal-act="add"]').first().click();
+    await page.locator('#goal-amount').fill('50');
+    await page.locator('dialog [type="submit"]').click();
+    await said('updated');
+    await go('reports?tab=year');
+    const day = page.locator('[data-day]').last(), date = await day.getAttribute('data-day');
+    await day.click();
+    await page.waitForFunction(value => location.hash.includes(`from=${value}`), date);
+    await settled();
+    check(await page.locator('.entry').count() > 0, 'a day in the calendar opens its expenses');
+
+    // The chosen theme stays after a reload.
+    await go('settings?tab=account');
+    await page.locator('[data-theme-choice="dark"]').click();
+    await page.reload();
+    await settled();
+    check(await page.evaluate(() => document.documentElement.dataset.theme) === 'dark', 'the theme is remembered');
+    if (width < 900) {
+        await page.locator('.tabbar [data-do="menu"]').click();
+        await page.locator('.menu a', { hasText: 'Recurring' }).click();
+        await page.locator('.page.recurring').waitFor();
+        check(await page.locator('dialog[open]').count() === 0, 'the menu closes after a choice');
+    }
+    return page;
+}
+
+async function account({ base, width, check, app, open }, page) {
+    const { go, settled, said, sound } = app(page), name = `person.${width}`;
+    await go('settings');
+    await page.locator('#claim-name').fill(name);
+    await page.locator('#claim-password').fill(password);
+    await page.locator('#claim [type="submit"]').click();
+    await page.locator('#codes-saved').waitFor();
+    const codes = await page.locator('.codes code').allInnerTexts();
+    check(codes.length === 8, 'eight recovery codes are shown');
+    await page.keyboard.press('Escape');
+    check(await page.locator('#codes-saved').isVisible(), 'the codes cannot be closed by accident');
+    await sound('recovery codes');
+    await page.locator('#codes-saved').check();
+    await page.locator('[data-done]').click();
+    check(await page.locator('h1').innerText() === 'Your statement is empty', 'the new account starts empty');
+
+    await go('settings?tab=security');
+    await page.locator('[data-act="second-step-on"]').click();
+    await page.locator('#confirm-password').fill('not the password');
+    await page.locator('dialog [type="submit"]').click();
+    await page.locator('dialog .form-problem', { hasText: 'incorrect' }).waitFor();
+    await page.locator('#confirm-password').fill(password);
+    await page.locator('dialog [type="submit"]').click();
+    const secret = (await page.locator('.secret').innerText()).replaceAll(' ', '');
+    check(await page.locator('.qr path').count() === 1, 'the QR code is drawn');
+    await page.locator('#first-code').fill(totp(secret));
+    await page.locator('dialog:has(#first-code) [type="submit"]').click();
+    await page.locator('#codes-saved').check();
+    const [code, spare] = await page.locator('.codes code').allInnerTexts();
+    await page.locator('[data-done]').click();
+    await page.locator('[data-act="second-step-off"]').waitFor();
+    await sound('security with two-step sign-in');
+
+    // Signing in on another device needs a second step; a recovery code can stand in.
+    const other = await open(), second = app(other);
+    await other.goto(base + '/app');
+    await second.sound('sign in', true);
+    await other.locator('#username').fill(name);
+    await other.locator('#password').fill(password);
+    await other.locator('form [type="submit"]').click();
+    await other.locator('#code').fill('000000');
+    await other.locator('form [type="submit"]').click();
+    await other.locator('.form-problem:not(:empty)').waitFor();
+    await other.locator('#code').fill(code);
+    await other.locator('form [type="submit"]').click();
+    await other.locator('.page.overview').waitFor();
+    await go('overview');
+    await go('settings?tab=security');
+    await page.locator('[data-session]').first().click();
+    await said('signed out');
+    await other.evaluate(() => { location.hash = '#expenses'; });
+    await other.locator('h1', { hasText: 'Sign in' }).waitFor();
+    check(await other.locator('.rail').isHidden(), 'a session ended elsewhere shows nothing more');
+
+    // Deleting needs the password and a code again.
+    await go('settings?tab=data');
+    await page.locator('[data-delete]').click();
+    await page.locator('#confirm-password').fill(password);
+    await page.locator('#confirm-code').fill(spare);
+    await page.locator('dialog [type="submit"]').click();
+    await page.locator('h1', { hasText: 'Create an account' }).waitFor();
+    await sound('create an account', true);
+    await other.locator('#username').fill(name);
+    await other.locator('#password').fill(password);
+    await other.locator('form [type="submit"]').click();
+    await other.locator('.form-problem:not(:empty)').waitFor();
+    check(await other.locator('#code').count() === 0, 'a deleted account cannot sign in');
+}
+
+browserSuite('product', async tools => {
+    await Promise.all([publicPages(tools), everyPage(tools), demo(tools).then(page => account(tools, page))]);
+}).catch(error => { console.error(error); process.exitCode = 1; });

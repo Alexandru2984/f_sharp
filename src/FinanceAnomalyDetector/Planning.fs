@@ -182,10 +182,16 @@ module Planning =
 
     let addRule userId (dto: CategoryRuleDto) : CategoryRule option =
         use conn = connect ()
-        conn.Query<CategoryRule>("""INSERT INTO CategoryRules(UserId,Pattern,MatchKind,Category)
-            SELECT @UserId,@Pattern,@MatchKind,@Category WHERE (SELECT COUNT(*) FROM CategoryRules WHERE UserId=@UserId)<@Max
-            RETURNING Id,Pattern,MatchKind,Category""",
-            {| UserId=userId; Pattern=dto.Pattern; MatchKind=dto.MatchKind; Category=dto.Category; Max=MaxRules |}) |> Seq.tryHead
+        use tx = conn.BeginTransaction()
+        let p = {| UserId=userId; Pattern=dto.Pattern; MatchKind=dto.MatchKind; Category=dto.Category; Max=MaxRules |}
+        // A second rule for the same pattern would never apply, so it replaces the first.
+        conn.Execute("DELETE FROM CategoryRules WHERE UserId=@UserId AND MatchKind=@MatchKind AND Pattern=@Pattern COLLATE NOCASE", p, tx) |> ignore
+        let added =
+            conn.Query<CategoryRule>("""INSERT INTO CategoryRules(UserId,Pattern,MatchKind,Category)
+                SELECT @UserId,@Pattern,@MatchKind,@Category WHERE (SELECT COUNT(*) FROM CategoryRules WHERE UserId=@UserId)<@Max
+                RETURNING Id,Pattern,MatchKind,Category""", p, tx) |> List.ofSeq |> List.tryHead
+        tx.Commit()
+        added
 
     let deleteRule userId (id: int) =
         use conn = connect ()

@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Finance Anomaly Detector</title>
+<meta name="description" content="Sign in to your statement: spending, alerts, budgets and goals.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#15171b" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/images/icon-180.png">
+<link rel="manifest" href="/manifest.json">
+<link rel="preload" href="/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/app.css">
+<script src="/js/theme.js"></script>
+<script type="module" src="/js/app.js"></script>
+<link rel="modulepreload" href="/js/core.js">
+<link rel="modulepreload" href="/js/shared.js">
+<link rel="modulepreload" href="/js/entry.js">
+<link rel="modulepreload" href="/js/charts.js">
+<link rel="modulepreload" href="/js/overview.js">
+</head>
+<body data-signed-in="false">
+<svg class="hidden" aria-hidden="true">
+<symbol id="i-logo" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#15171b"/><path d="M8 8.5h12M8 24h8" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><path d="M4.5 13.2l23-1.2v7.3l-23 .9z" fill="#ffe45c"/><path d="M8 16.3h15" stroke="#15171b" stroke-width="2.6" stroke-linecap="round"/></symbol>
+<symbol id="i-overview" viewBox="0 0 24 24"><path d="M4 19V5M4 19h16M7 15l4-5 3 3 5-7"/></symbol>
+<symbol id="i-list" viewBox="0 0 24 24"><path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2zM9 8h6M9 12h6"/></symbol>
+<symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4M5 4h13l-3 4.5 3 4.5H5"/></symbol>
+<symbol id="i-plan" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><path d="M12 12l7-7"/></symbol>
+<symbol id="i-loop" viewBox="0 0 24 24"><path d="M4 11a8 8 0 0 1 14-4.5L20 9M20 4v5h-5M20 13a8 8 0 0 1-14 4.5L4 15M4 20v-5h5"/></symbol>
+<symbol id="i-bars" viewBox="0 0 24 24"><path d="M5 20v-8M12 20V4M19 20v-5M3 20h18"/></symbol>
+<symbol id="i-import" viewBox="0 0 24 24"><path d="M12 3v11M8 10l4 4 4-4M4 15v5h16v-5"/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+<symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+<symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></symbol>
+<symbol id="i-leave" viewBox="0 0 24 24"><path d="M14 4H5v16h9M10 12h10M16 8l4 4-4 4"/></symbol>
+</svg>
+<a class="skip" href="#main" data-do="skip">Skip to content</a>
+<header class="topbar">
+<a class="brand" href="/"><svg class="logo" aria-hidden="true"><use href="#i-logo"/></svg><span>Finance Anomaly Detector</span></a>
+<div class="signed-in-only"><button type="button" class="icon-button" data-do="search" aria-label="Search or add"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg></button></div>
+</header>
+<aside class="rail signed-in-only">
+<a class="brand" href="/"><svg class="logo" aria-hidden="true"><use href="#i-logo"/></svg><span>Finance Anomaly Detector</span></a>
+<button type="button" class="search-button" data-do="search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><span>Search or add</span><kbd>Ctrl K</kbd></button>
+<nav aria-label="Main"><ul>
+<li><a href="#overview" data-nav="overview"><svg class="icon" aria-hidden="true"><use href="#i-overview"/></svg>Overview</a></li>
+<li><a href="#expenses" data-nav="expenses"><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg>Expenses</a></li>
+<li><a href="#alerts" data-nav="alerts"><svg class="icon" aria-hidden="true"><use href="#i-flag"/></svg>Alerts<span class="count" data-alert-count hidden></span></a></li>
+<li><a href="#plan" data-nav="plan"><svg class="icon" aria-hidden="true"><use href="#i-plan"/></svg>Budgets and goals</a></li>
+<li><a href="#recurring" data-nav="recurring"><svg class="icon" aria-hidden="true"><use href="#i-loop"/></svg>Recurring</a></li>
+<li><a href="#reports" data-nav="reports"><svg class="icon" aria-hidden="true"><use href="#i-bars"/></svg>Reports</a></li>
+<li><a href="#import" data-nav="import"><svg class="icon" aria-hidden="true"><use href="#i-import"/></svg>Import</a></li>
+<li><a href="#settings" data-nav="settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>Settings</a></li>
+</ul></nav>
+<div class="rail-foot"><p id="account-name"></p>
+<button type="button" class="icon-button" data-do="theme" aria-label="Switch light and dark"><svg class="icon" aria-hidden="true"><use href="#i-theme"/></svg></button>
+<button type="button" class="icon-button" data-do="sign-out" aria-label="Sign out"><svg class="icon" aria-hidden="true"><use href="#i-leave"/></svg></button></div>
+</aside>
+<div class="content">
+<aside id="demo-note" class="signed-in-only" aria-label="Demo" hidden></aside>
+<main id="main" tabindex="-1" aria-busy="true"><noscript><h1>JavaScript is needed here</h1><p>The application draws your statement in the browser. <a href="/">Read what it does</a> without JavaScript.</p></noscript></main>
+</div>
+<nav class="tabbar signed-in-only" aria-label="Main, small screens">
+<a href="#overview" data-nav="overview"><svg class="icon" aria-hidden="true"><use href="#i-overview"/></svg>Overview</a>
+<a href="#expenses" data-nav="expenses"><svg class="icon" aria-hidden="true"><use href="#i-list"/></svg>Expenses</a>
+<button type="button" class="tab-add" data-do="add" aria-label="Add an entry"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
+<a href="#alerts" data-nav="alerts"><span class="with-count"><svg class="icon" aria-hidden="true"><use href="#i-flag"/></svg><span class="count" data-alert-count hidden></span></span>Alerts</a>
+<button type="button" data-do="menu"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg>Menu</button>
+</nav>
+<div id="toasts" role="status" aria-live="polite"></div>
+</body>
+</html>

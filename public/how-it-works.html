@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>How the checks work · Finance Anomaly Detector</title>
+<meta name="description" content="The eight rules that mark a charge, with their exact limits: unusual amounts, price increases, double charges, rapid charges, night charges and more.">
+<link rel="canonical" href="https://f.micutu.com/how-it-works">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Finance Anomaly Detector">
+<meta property="og:title" content="How the checks work">
+<meta property="og:description" content="The eight rules that mark a charge, with their exact limits: unusual amounts, price increases, double charges, rapid charges, night charges and more.">
+<meta property="og:url" content="https://f.micutu.com/how-it-works">
+<meta property="og:image" content="https://f.micutu.com/images/share.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A bank statement with one charge of 389.00 marked in yellow">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#15171b" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/images/icon-180.png">
+<link rel="preload" href="/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/site.css">
+<script src="/js/theme.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-head ruled"><div class="wrap">
+<a class="brand" href="/"><img class="logo" src="/favicon.svg" alt="" width="30" height="30"><span>Finance Anomaly Detector</span></a>
+<nav aria-label="Main"><a class="optional" href="/how-it-works" aria-current="page">How the checks work</a><a class="optional" href="/privacy">Privacy</a><a class="optional" href="/docs">API</a><a href="/app">Open the app</a></nav>
+</div></header>
+<main id="main" class="wrap reading">
+<h1>How the checks work</h1>
+<p>Every time you add, change or import charges, eight fixed rules read your whole history again. Nothing is learned from other people, and the same history always gives the same result.</p>
+<section><h2>Amounts that do not fit</h2>
+<h3>Unusual for the category</h3>
+<p>The charge is compared with all your other charges in the same category and currency. With five or more of them it is marked when it lies at least 3 standard deviations above their average and is also more than 1.3 times that average. The second condition keeps steady prices from being marked for a few cents. With three or four earlier charges the limit is 3 times the average.</p>
+<h3>Unusual for the merchant</h3>
+<p>With two or more other charges at the merchant, a charge above 4 times their average is marked.</p>
+<h3>Price increase</h3>
+<p>Applies to stable monthly charges: at least three charges in three different months, with amounts that vary by no more than 20%. A new charge more than 20% above the usual amount is marked, provided the difference is larger than 1.00.</p>
+<h3>Large first charge</h3>
+<p>The only charge at a merchant is marked when it is more than 5 times your typical charge and belongs to the largest tenth of all your charges. It needs at least twenty charges in the currency.</p></section>
+<section><h2>Charges that come too often</h2>
+<h3>Charged twice</h3>
+<p>The same merchant and the same amount within 10 minutes. Only the later charge is marked. If your bank export has no times, two equal charges on the same day count.</p>
+<h3>Rapid charges</h3>
+<p>Four or more charges at one merchant within an hour. It needs charges with a time.</p></section>
+<section><h2>Charges in the wrong place</h2>
+<h3>Category changed</h3>
+<p>A merchant with three or more other charges appears in a category that is not its usual one. This is mostly a filing mistake, and it is worth correcting because budgets depend on it.</p>
+<h3>Night charge</h3>
+<p>Paid between 01:00 and 04:59 in the time shown on the charge. Charges without a time are left alone.</p></section>
+<section><h2>What the level means</h2>
+<div class="table"><table><thead><tr><th scope="col">Level</th><th scope="col">When</th></tr></thead><tbody>
+<tr><th scope="row"><span class="severity critical">Critical</span></th><td>An amount very far from the usual, at 90 of 100 points or more</td></tr>
+<tr><th scope="row"><span class="severity high">High</span></th><td>70 to 89 points, for example a double charge</td></tr>
+<tr><th scope="row"><span class="severity medium">Medium</span></th><td>40 to 69 points, for example a price increase or a night charge</td></tr>
+</tbody></table></div>
+<p>The points only sort the list. They are not a probability of fraud.</p></section>
+<section><h2>Making them yours</h2>
+<ul><li>In Settings, under Checks, each limit can be moved or the check switched off. You see at once how many of your charges it would mark.</li>
+<li>On an alert, “Stop this check” turns one check off for one merchant.</li>
+<li>A charge you mark as fine stays that way. It returns only if you reopen it.</li></ul></section>
+<section><h2>What they cannot do</h2>
+<ul><li>They see only what you enter or import. They do not watch your account while you sleep.</li>
+<li>A fraudulent charge of an ordinary amount at a familiar shop looks ordinary to them.</li>
+<li>A marked charge is a question, not an accusation. For a charge you do not recognise, contact your bank.</li></ul></section>
+</main>
+<footer class="site-foot"><div class="wrap"><p>Finance Anomaly Detector</p><nav aria-label="Footer"><a href="/how-it-works">How the checks work</a><a href="/privacy">Privacy</a><a href="/docs">API</a><a href="/app">Sign in</a></nav></div></footer>
+</body>
+</html>

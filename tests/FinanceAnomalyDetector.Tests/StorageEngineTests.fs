@@ -609,8 +609,10 @@ let ``applying a rule respects more specific rules and other accounts`` () =
     let category merchant = (Storage.getExpenseHistory user |> List.find (fun e -> e.Merchant = merchant)).Category
     Assert.Equal(("Transport", "Misc", "Misc"), (category "Uber Trip", category "Uber Eats", category "Shop"))
     Assert.All(Storage.getExpenseHistory other, fun e -> Assert.Equal("Misc", e.Category))
+    Planning.addRule user { Pattern="UBER EATS"; MatchKind="exact"; Category="Delivery" } |> ignore
+    Assert.Equal(2, (Planning.rules user).Length)
     let preview = previewImport user [ mkDto 3m "Misc" "UBER EATS" (DateTime(2026,11,4)) ]
-    Assert.Contains("Eating out", Text.Json.JsonSerializer.Serialize preview)
+    Assert.Contains("Delivery", Text.Json.JsonSerializer.Serialize preview)
 
 [<Fact>]
 let ``bulk changes and renames stay inside the account`` () =

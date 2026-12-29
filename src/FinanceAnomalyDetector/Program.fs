@@ -78,6 +78,12 @@ module Program =
             | Ok query -> json (Storage.queryExpenses (getUserId ctx) query) next ctx
             | Error message -> badRequest message next ctx
 
+    let getExpenseHandler (id: int) : HttpHandler =
+        fun next ctx ->
+            match Storage.getExpenseById (getUserId ctx) id with
+            | Some expense -> json expense next ctx
+            | None -> notFound "Expense" next ctx
+
     let putExpenseHandler (id: int) : HttpHandler =
         fun next ctx ->
             task {
@@ -274,7 +280,7 @@ module Program =
 
     let withImportGate (handler: HttpHandler) : HttpHandler =
         fun next ctx -> task {
-            let! acquired = importGate.WaitAsync(0,ctx.RequestAborted)
+            let! acquired = importGate.WaitAsync(analyticsWait, ctx.RequestAborted)
             if not acquired then
                 return! (setStatusCode 429 >=> json {|error="Import processing is busy. Please retry shortly."|}) next ctx
             else
@@ -409,6 +415,7 @@ module Program =
                 routef "/api/imports/%s" importPreviewHandler
                 route "/api/expenses" >=> getExpensesHandler
                 route "/api/expenses/export" >=> exportCsvHandler
+                routef "/api/expenses/%i" getExpenseHandler
                 route "/api/anomalies" >=> ReviewApi.anomalies
                 route "/api/detection" >=> ReviewApi.detection
                 route "/api/overview" >=> ReviewApi.overview
@@ -492,6 +499,8 @@ module Program =
             ]
         ]
 
+    type PublicFiles = { Directory : string }
+
     let webApp =
         choose [
             GET >=> route "/health" >=> getHealth
@@ -502,8 +511,21 @@ module Program =
             POST >=> route "/api/guest" >=> AccountApi.guestHandler
             GET >=> route "/api/playground" >=> ReviewApi.playground
             POST >=> route "/api/playground" >=> ReviewApi.playgroundCheck
-            apiRoutes
+            routeStartsWith "/api/" >=> choose [ apiRoutes; notFound "Endpoint" ]
+            GET >=> setStatusCode 404 >=> (fun next ctx ->
+                let publicDir = ctx.RequestServices.GetRequiredService<PublicFiles>().Directory
+                htmlFile (Path.Combine(publicDir, "404.html")) next ctx)
+            notFound "Page"
         ]
+
+    /// Everything is served from this host and nothing inline runs. Markup can
+    /// only be created through the one escaping policy in core.js.
+    let private contentSecurityPolicy =
+        "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; "
+        + "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types finance"
+
+    let private pages =
+        Map [ "/", "/index.html"; "/app", "/app.html"; "/docs", "/docs.html"; "/how-it-works", "/how-it-works.html"; "/privacy", "/privacy.html" ]
 
     /// Reads an environment variable with a fallback default.
     let envOr (name: string) (fallback: string) =
@@ -564,6 +586,7 @@ module Program =
         ) |> ignore
 
         builder.Services.AddGiraffe() |> ignore
+        builder.Services.AddSingleton<PublicFiles>({ Directory = publicDir }) |> ignore
 
         builder.Services.AddDataProtection()
             .SetApplicationName("FinanceAnomalyDetector")
@@ -595,7 +618,7 @@ module Program =
                         limited (TimeSpan.FromHours 1.0) (path + ":" + ip) 10
                     elif path = "/api/login" || path = "/api/recover" then
                         fixedWindow ("auth:" + ip) 10
-                    elif path.StartsWith("/api/imports") || path.StartsWith("/api/integrations/csharp") || (path.StartsWith("/api/account/") && not (HttpMethods.IsGet ctx.Request.Method)) || path = "/api/account/export" || path = "/api/anomalies/run" || path = "/api/demo-data" || path = "/api/expenses/import-csv" then
+                    elif (not (HttpMethods.IsGet ctx.Request.Method) && (path.StartsWith("/api/imports") || path.StartsWith("/api/integrations/csharp") || path.StartsWith("/api/account/"))) || path = "/api/account/export" || path = "/api/anomalies/run" || path = "/api/demo-data" || path = "/api/expenses/import-csv" then
                         fixedWindow ("heavy:" + principalId) 15
                     elif path.StartsWith("/api/") then
                         fixedWindow ("api:" + principalId) 240
@@ -643,11 +666,13 @@ module Program =
         // Headers precede auth/rate limiting/CSRF so error responses are protected too.
         app.Use(fun (ctx: HttpContext) (next: RequestDelegate) -> (task {
             let headers = ctx.Response.Headers
-            headers.ContentSecurityPolicy <- "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+            headers.ContentSecurityPolicy <- contentSecurityPolicy
             headers["X-Content-Type-Options"] <- "nosniff"
             headers["Referrer-Policy"] <- "strict-origin-when-cross-origin"
             headers["X-Frame-Options"] <- "DENY"
-            headers["Permissions-Policy"] <- "geolocation=(), microphone=(), camera=()"
+            headers["Permissions-Policy"] <- "geolocation=(), microphone=(), camera=(), payment=(), usb=()"
+            headers["Cross-Origin-Opener-Policy"] <- "same-origin"
+            headers["Cross-Origin-Resource-Policy"] <- "same-origin"
             if ctx.Request.Path.StartsWithSegments(PathString "/api") then
                 headers.CacheControl <- "no-store"
                 headers.Pragma <- "no-cache"
@@ -680,25 +705,12 @@ module Program =
         ) |> ignore
         app.UseRateLimiter() |> ignore
 
-        // Map friendly routes to static documents before the static file middleware
-        // runs, and attach a strict CSP (all scripts and styles are self-hosted).
-        app.Use(fun (context: HttpContext) (next: RequestDelegate) ->
-            task {
-                if context.Request.Path.Value = "/" then
-                    context.Request.Path <- PathString("/index.html")
-                if context.Request.Path.Value = "/docs" then
-                    context.Request.Path <- PathString("/docs.html")
-                let headers = context.Response.Headers
-                headers.ContentSecurityPolicy <-
-                    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
-                // Present regardless of the proxy in front, so security doesn't
-                // depend on a particular nginx vhost's add_header block.
-                headers["X-Content-Type-Options"] <- "nosniff"
-                headers["Referrer-Policy"] <- "strict-origin-when-cross-origin"
-                headers["X-Frame-Options"] <- "DENY"
-                return! next.Invoke(context)
-            } :> System.Threading.Tasks.Task
-        ) |> ignore
+        // Readable addresses for the static pages.
+        app.Use(fun (ctx: HttpContext) (next: RequestDelegate) ->
+            match pages |> Map.tryFind ctx.Request.Path.Value with
+            | Some file when HttpMethods.IsGet ctx.Request.Method || HttpMethods.IsHead ctx.Request.Method -> ctx.Request.Path <- PathString file
+            | _ -> ()
+            next.Invoke ctx) |> ignore
 
         let staticFileOptions = Microsoft.AspNetCore.Builder.StaticFileOptions()
         staticFileOptions.FileProvider <- new Microsoft.Extensions.FileProviders.PhysicalFileProvider(publicDir)
@@ -709,7 +721,8 @@ module Program =
         contentTypes.Mappings[".yml"] <- "application/yaml"
         staticFileOptions.ContentTypeProvider <- contentTypes
         staticFileOptions.OnPrepareResponse <- fun context ->
-            context.Context.Response.Headers.CacheControl <- "no-cache"
+            let font = context.File.Name.EndsWith(".woff2", StringComparison.Ordinal)
+            context.Context.Response.Headers.CacheControl <- if font then "public, max-age=31536000, immutable" else "no-cache"
         app.UseStaticFiles(staticFileOptions) |> ignore
 
         app.UseGiraffe(webApp)
