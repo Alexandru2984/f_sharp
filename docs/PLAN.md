@@ -13,21 +13,31 @@ Fiecare etapă încheiată are commit separat cu identitatea umană folosită î
 | 6. Runtime / lansare | .NET 10 LTS, nginx sigur, publish izolat, backup și rollback | Teste HTTP pe instanță izolată, health public și static assets după deploy | Încheiat: .NET 10.0.15 izolat, release imuabil activ, health local și assets verificate; nginx reîncărcat cu zonă nouă |
 | 7. SEO / CI | Metadate publice, robots/sitemap, fără indexarea API; CI cu teste reale și audit dependențe | Build release, unit + integrare + browser, verificări fără date/secrete în artefacte | Verificat local: metadate/crawl rules, OpenAPI valid, dependențe blocate, CI pregătit; execuția GitHub urmează după push |
 
-## Backlog după această livrare
+## Versiunea de produs (decembrie 2026)
 
-- Preseturi pentru exporturile băncilor și reguli personale de clasificare pentru importul CSV deja implementat.
-- Obiective de economisire cu contribuții, venituri și cashflow separat de cheltuieli.
-- Reguli personale pentru categorisire și praguri, explicarea scorului și istoricul deciziilor.
-- WebAuthn/passkeys și recuperare cont cu flux verificat; fără resetare prin email neverificat.
-- Notificări opt-in, email verificat, rezumat săptămânal și remindere abonamente.
-- Conturi bancare/portofele, transferuri și curs valutar explicit cu sursă și dată.
-- Localizare română/engleză, fus orar și monedă implicite per cont.
-- Export integral al contului și ștergere cont cu reautentificare, retenție și backup documentate.
-- PWA instalabilă; cache doar pentru shell public, fără API financiar offline implicit.
-- Reconciliere, rapoarte anuale, împărțirea cheltuielilor, atașamente private și scanare malware.
-- Landing page publică, onboarding ghidat, tur interactiv și mod demonstrativ izolat de date personale.
+| Etapă | Livrabile | Stare |
+|---|---|---|
+| Securitate | Sesiuni pe server, revocabile una câte una; nume de cont care nu pot fi confundate; limită de încercări pe cont și pe adresă; detecție care nu mai blochează serverul; plafon pentru baza de date; încărcări lente care nu mai țin pe loc importurile altora | Încheiat |
+| Cont | Autentificare în doi pași, coduri de recuperare, listă de sesiuni și evenimente, export complet, ștergerea datelor și a contului, demo privat de 24 de ore | Încheiat |
+| Bani | Venituri și cashflow, obiective, reguli de categorii, praguri personale pentru fiecare verificare, două verificări noi, raport anual, pagină de comerciant, calendar de plăți | Încheiat |
+| Interfață | Aplicația rescrisă în module native, fără Chart.js; temă luminoasă și întunecată; CSP strict cu Trusted Types | Încheiat |
+| Public | Pagină de prezentare cu extras interactiv, explicarea regulilor, confidențialitate, referință API, metadate și imagine de distribuire | Încheiat |
+| CI | Suite de abuz, funcții noi, sarcină, browser și imagine Docker; rulare săptămânală pentru vulnerabilități noi | Încheiat |
 
-Funcțiile de mai sus sunt opțiuni prioritizate pentru iterații ulterioare; nu sunt prezentate ca implementate.
+Defecte găsite și reparate în timpul lucrului: textele alertelor afișau medii cu 28 de zecimale; codurile de
+recuperare dispăreau imediat după înregistrare; citirea istoricului consuma limita de importuri; al treilea import
+simultan era refuzat în loc să aștepte.
+
+## Idei pentru mai târziu
+
+- Interfață în română.
+- Chei de acces (passkeys) pe lângă aplicația de autentificare.
+- Rezumat săptămânal și notificări, opționale. Cer o adresă de email sau notificări push, deci și o decizie despre date.
+- Conturi bancare separate, transferuri între ele și curs valutar cu sursă și dată.
+- Împărțirea unei cheltuieli și atașarea bonului.
+- Presetări pentru exporturile băncilor, după ce există fișiere reale de verificat. Până atunci formatul se reține la primul import.
+
+Acestea sunt opțiuni; nimic din listă nu este implementat.
 
 ## Import CSV cu verificare înainte de salvare
 
