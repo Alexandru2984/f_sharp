@@ -525,7 +525,8 @@ module Program =
         + "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types finance"
 
     let private pages =
-        Map [ "/", "/index.html"; "/app", "/app.html"; "/docs", "/docs.html"; "/how-it-works", "/how-it-works.html"; "/privacy", "/privacy.html" ]
+        Map [ "/", "/index.html"; "/app", "/app.html"; "/docs", "/docs.html"; "/how-it-works", "/how-it-works.html"; "/privacy", "/privacy.html"
+              "/.well-known/security.txt", "/security.txt" ]
 
     /// Reads an environment variable with a fallback default.
     let envOr (name: string) (fallback: string) =

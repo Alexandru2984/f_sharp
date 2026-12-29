@@ -53,6 +53,10 @@ function served(address) {
     for (const icon of manifest.icons) assert.ok(served(icon.src), icon.src);
     assert.match(read('public/robots.txt'), /Disallow: \/api\//);
 
+    // Reporters ignore an expired security.txt. The weekly run fails a month before that.
+    const expires = Date.parse(read('public/security.txt').match(/^Expires: (.+)$/m)[1]);
+    assert.ok(expires > Date.now() + 30 * 86400e3, 'move the Expires date in public/security.txt forward');
+
     for (const file of fs.readdirSync('public/js')) execFileSync(process.execPath, ['--check', 'public/js/' + file]);
     console.log(`PASS: ${documents.length} pages with unique metadata, no broken links or inline code; ${Object.keys(spec.paths).length} documented paths match the application`);
 })().catch(error => { console.error(error.message); process.exitCode = 1; });

@@ -117,6 +117,11 @@ def headers(server):
         assert "frame-ancestors 'none'" in policy and sent['X-Content-Type-Options'] == 'nosniff' and sent['Cross-Origin-Opener-Policy'] == 'same-origin', path
 
 
+def contact(server):
+    status, body, sent = server.request('/.well-known/security.txt')
+    assert status == 200 and sent['Content-Type'].startswith('text/plain'), (status, sent['Content-Type'])
+
+
 def sessions(server):
     first = server.register('olivia', '192.0.2.1')
     status, _, headers = server.request('/api/login', 'POST', {'username': 'OLIVIA', 'password': PASSWORD, 'remember': True},
@@ -236,7 +241,7 @@ def main():
     with ThreadPoolExecutor(1) as pool:
         ceiling = pool.submit(storage_ceiling, binary)
         with Server(binary) as server:
-            for check in (strangers, headers, sessions, names, guessing, slow_uploads):
+            for check in (strangers, headers, contact, sessions, names, guessing, slow_uploads):
                 check(server)
             worst = engine_load(server)
         ceiling.result()
