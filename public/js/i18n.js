@@ -85,7 +85,7 @@ const localNumber = value => new Intl.NumberFormat(locale, { minimumFractionDigi
 
 export function fromServer(text) {
     if (!catalog || !text) return text;
-    if (catalog.server[text]) return catalog.server[text];
+    if (Object.hasOwn(catalog.server, text)) return catalog.server[text];
     for (const [pattern, own] of answers) {
         const match = pattern.exec(text);
         if (match) return put(own, match.slice(1).map(value => /^\d+\.\d\d?$/.test(value) ? localNumber(value) : value));
