@@ -21,7 +21,8 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 ROWS = 50_000
 ANALYTICS = ['stats', 'categories', 'trends', 'currencies', 'budgets', 'insights', 'recurring', 'reports/monthly',
-             'integrations/csharp']
+             'integrations/csharp',
+             'overview', 'cashflow', 'merchants', 'reports/yearly']
 
 
 def main():

@@ -28,7 +28,7 @@ function served(address) {
     const titles = new Set(), descriptions = new Set();
     for (const file of documents) {
         const text = read('public/' + file);
-        assert.doesNotMatch(text, /\sstyle="|<style|\son[a-z]+="|<script(?![^>]*\ssrc=)/, `${file} has inline code, which the security policy blocks`);
+        assert.doesNotMatch(text, /\sstyle="|<style|\son[a-z]+="|<script(?![^>]*\ssrc=|\stype="application\/ld\+json")/, `${file} has inline code, which the security policy blocks`);
         assert.equal((text.match(/<h1/g) ?? []).length, 1, `${file} needs exactly one h1`);
         for (const [, address] of text.matchAll(/(?:href|src|srcset)="(\/[^"#?]*)/g)) assert.ok(served(address), `${file} links to ${address}`);
         const title = text.match(/<title>([^<]+)</)[1];
@@ -45,7 +45,8 @@ function served(address) {
         assert.ok(read('public/sitemap.xml').includes(`<loc>${site}${address}</loc>`), `${file} is missing from the sitemap`);
     }
     for (const file of ['app.html', '404.html']) assert.match(read('public/' + file), /<meta name="robots" content="noindex">/);
-    for (const block of read('public/index.html').matchAll(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)) JSON.parse(block[1]);
+    const structured = read('public/index.html').match(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/);
+    assert.equal(JSON.parse(structured[1]).url, site + '/');
 
     const manifest = JSON.parse(read('public/manifest.json'));
     assert.ok(served(manifest.start_url));
