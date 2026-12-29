@@ -144,3 +144,9 @@ let ``engine never compares amounts or duplicates across currencies`` () =
     let history = [1..8] |> List.map (fun id -> mkExpense id 10m "Food" "Shop" date)
     let foreign = { e with Id=99; Amount=99999m; Currency="EUR" }
     Assert.DoesNotContain(AnomalyEngine.detectAll (foreign::history),fun a -> a.ExpenseId=99 && (a.RuleCode="CAT_OUTLIER" || a.RuleCode="MERCHANT_SPIKE"))
+
+[<Fact>]
+let ``reasons show amounts with two decimals`` () =
+    let charges = [ for i, amount in List.indexed [ 10m; 10m; 11m; 90m ] -> mkExpense (i + 1) amount "Food" "Shop" (DateTime(2026, 11, i + 1)) ]
+    let reasons = AnomalyEngine.detectAll charges |> List.map (fun a -> a.Reason)
+    Assert.Contains("You usually spend about 10.33 at Shop; this is 8.7 times that.", reasons)

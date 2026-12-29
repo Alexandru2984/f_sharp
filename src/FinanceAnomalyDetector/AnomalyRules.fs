@@ -51,6 +51,9 @@ module AnomalyRules =
         elif not (within 3 20 s.BurstCount) then Error "The number of rapid charges must be between 3 and 20."
         else Ok { s with DisabledRules = List.distinct s.DisabledRules }
 
+    /// sprintf ignores the precision of decimals, so averages need this.
+    let private money (value: decimal) = value.ToString("0.00", Globalization.CultureInfo.InvariantCulture)
+
     let private comparedWith (typical: decimal) (anomaly: Anomaly) : Anomaly = { anomaly with Typical = Nullable(Math.Round(typical, 2)) }
 
     /// A bank export without times puts every charge at midnight.
@@ -139,7 +142,7 @@ module AnomalyRules =
             elif expense.Amount > avg * settings.MerchantMultiple then
                 let score = int (min 100m ((expense.Amount / avg) * 10m + 40m))
                 Some (mkAnomaly expense.Id "MERCHANT_SPIKE" score
-                        (sprintf "You usually spend about %.2M at %s; this is %.1M times that." avg expense.Merchant (expense.Amount / avg))
+                        (sprintf "You usually spend about %s at %s; this is %.1f times that." (money avg) expense.Merchant (float (expense.Amount / avg)))
                         "Verify the purchase amount."
                       |> comparedWith avg)
             else None
@@ -188,14 +191,14 @@ module AnomalyRules =
             elif minutes % 60 = 0 then sprintf "within %d h" (minutes / 60)
             else sprintf "within %d minutes" minutes
         mkAnomaly expense.Id "DUPLICATE" 85
-            (sprintf "%s charged %.2M twice %s." expense.Merchant expense.Amount window)
+            (sprintf "%s charged %s twice %s." expense.Merchant (money expense.Amount) window)
             "Check whether you were charged twice for the same purchase."
 
     let private mkSubHike (settings: DetectionSettings) (expense: Expense) (usualAmount: decimal) =
         if usualAmount > 0m && expense.Amount > usualAmount * (1m + decimal settings.HikePercent / 100m) && expense.Amount - usualAmount > 1m then
             let pct = int (min (decimal Int32.MaxValue) (((expense.Amount / usualAmount) - 1m) * 100m))
             Some (mkAnomaly expense.Id "SUB_HIKE" 60
-                    (sprintf "Recurring charge at %s is %d%% above its usual %.2M." expense.Merchant pct usualAmount)
+                    (sprintf "Recurring charge at %s is %d%% above its usual %s." expense.Merchant pct (money usualAmount))
                     "Check whether this subscription's price increased."
                   |> comparedWith usualAmount)
         else None
@@ -298,7 +301,7 @@ module AnomalyRules =
                 currencyCharges |> List.groupBy (fun e -> e.Merchant) |> List.choose (function
                     | _, [ e ] when e.Amount > median * settings.NewMerchantMultiple && e.Amount >= upper ->
                         Some (mkAnomaly e.Id "NEW_MERCHANT" (int (min 80m (45m + e.Amount / median)))
-                                (sprintf "First charge at %s, and well above your typical %.2M." e.Merchant median)
+                                (sprintf "First charge at %s, and well above your typical %s." e.Merchant (money median))
                                 "Make sure you recognise this merchant."
                               |> comparedWith median)
                     | _ -> None)
