@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import sqlite3
 import subprocess
@@ -81,6 +82,39 @@ class Server:
         status, body, headers = self.request('/api/register', 'POST', {'username': name, 'password': PASSWORD}, address=address)
         assert status == 200, (status, body)
         return self.cookies(headers)
+
+
+def protected_routes():
+    """Every route behind the sign-in, read from the application itself."""
+    source = (ROOT/'src/FinanceAnomalyDetector/Program.fs').read_text()
+    block = source[source.index('let apiRoutes ='):source.index('let webApp =')]
+    method = None
+    for line in block.splitlines():
+        if found := re.match(r'\s+(GET|POST|PUT|DELETE|PATCH) >=> choose', line):
+            method = found[1]
+        elif found := re.match(r'\s+routef? "([^"]+)"', line):
+            yield method, found[1].replace('%i', '1').replace('%s', 'x')
+
+
+def strangers(server):
+    routes = list(protected_routes())
+    assert len(routes) > 70, len(routes)
+    # Without a session nothing answers; a request sent by another site is refused before that.
+    for number, (method, path) in enumerate(routes):
+        data = None if method == 'GET' else {}
+        status, body, _ = server.request(path, method, data, address=f'198.51.100.{number}')
+        assert status == 401 and body == {'error': 'Unauthorized'}, (method, path, status, body)
+        if method != 'GET':
+            status, _, _ = server.request(path, method, data, address=f'198.51.100.{number}', headers={'Origin': 'https://evil.example'})
+            assert status == 403, (method, path, status)
+
+
+def headers(server):
+    for path in ('/', '/app', '/docs', '/nowhere', '/js/app.js', '/api/me'):
+        _, _, sent = server.request(path)
+        policy = sent['Content-Security-Policy']
+        assert "default-src 'none'" in policy and "require-trusted-types-for 'script'" in policy and 'unsafe' not in policy, (path, policy)
+        assert "frame-ancestors 'none'" in policy and sent['X-Content-Type-Options'] == 'nosniff' and sent['Cross-Origin-Opener-Policy'] == 'same-origin', path
 
 
 def sessions(server):
@@ -202,11 +236,11 @@ def main():
     with ThreadPoolExecutor(1) as pool:
         ceiling = pool.submit(storage_ceiling, binary)
         with Server(binary) as server:
-            for check in (sessions, names, guessing, slow_uploads):
+            for check in (strangers, headers, sessions, names, guessing, slow_uploads):
                 check(server)
             worst = engine_load(server)
         ceiling.result()
-    print(f'PASS: session revocation, lookalike names, per-account guessing limit, slow uploads, storage ceiling; '
+    print(f'PASS: every protected route refuses strangers and other sites, page headers, session revocation, lookalike names, per-account guessing limit, slow uploads, storage ceiling; '
           f'health answered within {worst:.2f}s during 60 parallel engine runs')
 
 

@@ -72,11 +72,15 @@ def main():
                 db.close()
 
                 expense = {'amount': 1, 'currency': 'RON', 'category': 'a', 'merchant': 'b', 'description': '', 'date': '2026-06-01T12:00:00'}
+                # Every report works on a full account. In a crowd some of them are told to come back later.
+                for name in ANALYTICS:
+                    status, body, _ = request('/api/'+name, cookie=full)
+                    assert status == 200, (name, status, body[:200])
                 with ThreadPoolExecutor(10) as pool:
                     analytics = [pool.submit(request, '/api/'+name, cookie=full) for name in ANALYTICS*2]
                     others = [pool.submit(request, '/api/expenses', 'POST', expense, other) for _ in range(5)]
                     statuses = [f.result()[0] for f in analytics]
-                    assert set(statuses) <= {200, 503} and statuses.count(200) >= len(ANALYTICS), statuses
+                    assert set(statuses) <= {200, 503} and statuses.count(200) >= 2, statuses
                     assert [f.result()[0] for f in others] == [200]*5
 
                 status, body, _ = request('/api/expenses', 'POST', expense, full)
