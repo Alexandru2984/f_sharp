@@ -23,6 +23,7 @@ Fiecare etapă încheiată are commit separat cu identitatea umană folosită î
 | Interfață | Aplicația rescrisă în module native, fără Chart.js; temă luminoasă și întunecată; CSP strict cu Trusted Types | Încheiat |
 | Public | Pagină de prezentare cu extras interactiv, explicarea regulilor, confidențialitate, referință API, metadate și imagine de distribuire | Încheiat |
 | Română | Interfața, mesajele serverului, datele de probă și paginile publice în română; alegerea limbii; versiunile legate între ele pentru motoarele de căutare; verificare automată că niciun text nu rămâne netradus | Încheiat |
+| Chei de acces | Autentificare cu amprenta, fața sau PIN-ul, verificată de ASP.NET Core; confirmarea acțiunilor sensibile și înlocuirea unei parole uitate; teste cu răspunsuri falsificate și cu un autentificator virtual în browser | Încheiat |
 | CI | Suite de abuz, funcții noi, sarcină, browser și imagine Docker; rulare săptămânală pentru vulnerabilități noi | Încheiat |
 
 Defecte găsite și reparate în timpul lucrului: textele alertelor afișau medii cu 28 de zecimale; codurile de
@@ -31,7 +32,6 @@ simultan era refuzat în loc să aștepte.
 
 ## Idei pentru mai târziu
 
-- Chei de acces (passkeys) pe lângă aplicația de autentificare.
 - Rezumat săptămânal și notificări, opționale. Cer o adresă de email sau notificări push, deci și o decizie despre date.
 - Conturi bancare separate, transferuri între ele și curs valutar cu sursă și dată.
 - Împărțirea unei cheltuieli și atașarea bonului.

@@ -48,7 +48,7 @@ function literals(source) {
 }
 
 // Attributes that a template adds as a whole, such as html`checked`, are not texts.
-const attribute = /^(selected|checked|open|disabled|[a-z-]+="[^"]*")$/;
+const attribute = /^(selected|checked|open|disabled|required|[a-z-]+="[^"]*")$/;
 
 /** Keys of the interface: t`...`, the fixed text of html`...` and the page itself. */
 function interfaceTexts(scripts, page, eachText, keyOf) {

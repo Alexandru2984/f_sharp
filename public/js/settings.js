@@ -2,6 +2,7 @@
 import { $, amount, api, attempt, confirmDialog, dateTime, formProblem, fullDate, handleForm, html, openDialog, post, put, remove, roughly, ruleNames, toast } from './core.js';
 import { categories, currencyOptions, dataChanged, enterApp, facts, languageSwitch, leaveApp, pageHead, refresh, session, tabs } from './shared.js';
 import { showRecoveryCodes, wireReveal } from './access.js';
+import { createPasskey, forgetPasskey, passkeysWork, usePasskey } from './passkeys.js';
 import { fromServer, plural, t } from './i18n.js';
 
 const sections = [['account', t`Account`], ['security', t`Security`], ['detection', t`Checks`], ['categories', t`Categories`], ['connection', t`Connection`], ['data', t`Your data`]];
@@ -10,7 +11,11 @@ const tabOf = params => sections.some(([id]) => id === params.get('tab')) ? para
 export async function load(params, signal) {
     session.me = await api('me', { signal });
     switch (tabOf(params)) {
-        case 'security': return session.me.guest ? null : api('account/sessions', { signal });
+        case 'security': {
+            if (session.me.guest) return null;
+            const [activity, passkeys] = await Promise.all([api('account/sessions', { signal }), api('account/passkeys', { signal })]);
+            return { ...activity, passkeys };
+        }
         case 'detection': return api('detection', { signal });
         case 'categories': return api('rules', { signal });
         case 'connection': return api('integrations/csharp', { signal });
@@ -18,21 +23,29 @@ export async function load(params, signal) {
     }
 }
 
-const passwordField = (id, label, name, autocomplete, hint) => html`<div class="field"><label for="${id}">${label}</label><div class="reveal">
-    <input id="${id}" name="${name}" type="password" required maxlength="128" autocomplete="${autocomplete}" ${autocomplete === 'new-password' && html`minlength="12"`}><button type="button" data-reveal aria-pressed="false">Show</button></div>${hint && html`<small>${hint}</small>`}</div>`;
+const passwordField = (id, label, name, autocomplete, hint, optional = false) => html`<div class="field"><label for="${id}">${label}</label><div class="reveal">
+    <input id="${id}" name="${name}" type="password" ${!optional && html`required`} maxlength="128" autocomplete="${autocomplete}" ${autocomplete === 'new-password' && html`minlength="12"`}><button type="button" data-reveal aria-pressed="false">Show</button></div>${hint && html`<small>${hint}</small>`}</div>`;
 
-/** Asks for the password again, and for a code when the second step is on. */
-function confirmIdentity(title, text, action, work, { danger = false } = {}) {
-    const dialog = openDialog(title, html`${text}<form>${!session.me.guest && passwordField('confirm-password', t`Your password`, 'password', 'current-password')}
+/** A signed answer that stands in for the password. */
+const askPasskey = async () => usePasskey(await post('account/passkeys/confirm'));
+const hasPasskey = () => session.me.passkeys > 0 && passkeysWork();
+
+/** Asks for the password again, and for a code when the second step is on; or for a passkey. */
+function confirmIdentity(title, text, action, work, { danger = false, fields } = {}) {
+    const dialog = openDialog(title, html`${text}<form>${fields}${!session.me.guest && passwordField('confirm-password', t`Your password`, 'password', 'current-password')}
         ${session.me.secondStep && html`<div class="field"><label for="confirm-code">Code from your authenticator app, or a recovery code</label><input id="confirm-code" name="code" required maxlength="24" autocomplete="one-time-code"></div>`}
-        ${formProblem}<div class="actions"><button type="submit" class="button ${danger && 'danger'}">${action}</button><button type="button" class="button plain" data-close>Cancel</button></div></form>`);
+        ${formProblem}<div class="actions"><button type="submit" class="button ${danger && 'danger'}">${action}</button><button type="button" class="button plain" data-close>Cancel</button></div>
+        ${hasPasskey() && html`<p class="aside">Or <button type="button" class="text-button" data-with-passkey>confirm with a passkey</button></p>`}</form>`);
     wireReveal(dialog);
     ($('input', dialog) ?? $('[type="submit"]', dialog)).focus();
-    handleForm($('form', dialog), async values => {
-        const result = await work({ password: values.password ?? '', code: values.code ?? '' });
+    const confirm = async identity => {
+        const result = await work(identity, new FormData($('form', dialog)));
         dialog.close();
         return result;
-    });
+    };
+    handleForm($('form', dialog), values => confirm({ password: values.password ?? '', code: values.code ?? '' }));
+    $('[data-with-passkey]', dialog)?.addEventListener('click', event => attempt(event.currentTarget, async () => confirm({ passkey: await askPasskey() }),
+        message => { $('.form-problem', dialog).textContent = message; }));
 }
 
 // ---- account ----
@@ -82,7 +95,7 @@ function readyAccount(root) {
 // ---- security ----
 
 const eventNames = {
-    'signed-in': t`Signed in`, 'sign-in-failed': t`Failed sign-in`, 'account-created': t`Account created`, 'password-changed': t`Password changed`, 'password-recovered': t`Password reset with a recovery code`,
+    'signed-in': t`Signed in`, 'signed-in-passkey': t`Signed in with a passkey`, 'passkey-added': t`Passkey added`, 'passkey-removed': t`Passkey removed`, 'sign-in-failed': t`Failed sign-in`, 'account-created': t`Account created`, 'password-changed': t`Password changed`, 'password-recovered': t`Password reset with a recovery code`,
     'sessions-revoked': t`Signed out everywhere`, 'second-step-on': t`Two-step sign-in turned on`, 'second-step-off': t`Two-step sign-in turned off`, 'recovery-codes-renewed': t`New recovery codes`, 'records-erased': t`Records erased`
 };
 
@@ -94,15 +107,37 @@ const device = client => {
 function security(data) {
     const me = session.me;
     if (me.guest) return html`<p class="quiet">The demo has no password. <a href="#settings">Create an account</a> to protect your own data with one.</p>`;
-    return html`<section><h2>Two-step sign-in</h2><p>${me.secondStep ? t`On. Signing in needs your password and a code from your authenticator app.` : t`Off. Turn it on and a stolen password alone is not enough to get in.`}</p>
+    return html`<section><h2>Passkeys</h2><p>Sign in with your fingerprint, your face or the PIN of your device. A passkey cannot be guessed or entered on a fake site, and it needs no password or code.</p>
+            ${data.passkeys.length > 0 && html`<ul class="entries">${data.passkeys.map(k => html`<li class="entry"><div class="entry-main plain"><span class="entry-name"><strong>${k.name}</strong><small>${t`Added ${fullDate(new Date(k.createdAt))}`}, ${k.lastUsedAt ? t`last used ${dateTime(new Date(k.lastUsedAt))}` : t`not used yet`}</small></span></div><button type="button" class="text-button" data-passkey="${k.id}">Remove</button></li>`)}</ul>`}
+            ${passkeysWork() ? html`<div class="actions"><button type="button" class="button ${data.passkeys.length > 0 && 'plain'}" data-act="add-passkey">Add a passkey</button></div>` : html`<p class="quiet">This browser does not support passkeys.</p>`}</section>
+        <section><h2>Two-step sign-in</h2><p>${me.secondStep ? t`On. Signing in needs your password and a code from your authenticator app.` : t`Off. Turn it on and a stolen password alone is not enough to get in.`}</p>
             <div class="actions"><button type="button" class="button ${me.secondStep && 'plain'}" data-act="${me.secondStep ? 'second-step-off' : 'second-step-on'}">${me.secondStep ? t`Turn off` : t`Turn on`}</button></div></section>
-        <section><h2>Recovery codes</h2><p>${me.recoveryCodesLeft ? t`${plural(me.recoveryCodesLeft, 'unused code')} left.` : t`You have none.`} They are the only way back in if you forget your password.</p>
+        <section><h2>Recovery codes</h2><p>${me.recoveryCodesLeft ? t`${plural(me.recoveryCodesLeft, 'unused code')} left.` : t`You have none.`} Each one lets you set a new password if you forget yours.</p>
             <div class="actions"><button type="button" class="button ${me.recoveryCodesLeft > 2 && 'plain'}" data-act="codes">Create new codes</button></div></section>
-        <section><h2>Password</h2><form id="password">${passwordField('old-password', t`Current password`, 'oldPassword', 'current-password')}${passwordField('new-password', t`New password`, 'newPassword', 'new-password', t`At least 12 characters. Every other device is signed out.`)}
+        <section><h2>Password</h2><form id="password">${passwordField('old-password', t`Current password`, 'oldPassword', 'current-password', hasPasskey() && t`Forgotten? Leave it empty and confirm with a passkey.`, hasPasskey())}${passwordField('new-password', t`New password`, 'newPassword', 'new-password', t`At least 12 characters. Every other device is signed out; passkeys keep working.`)}
             ${formProblem}<div class="actions"><button type="submit" class="button">Change password</button></div></form></section>
         <section><div class="section-head"><h2>Signed in on</h2><button type="button" class="text-button" data-act="sign-out-all">Sign out everywhere</button></div>
             <ul class="entries">${data.sessions.map(s => html`<li class="entry"><div class="entry-main plain"><span class="entry-name"><strong>${device(s.client)}</strong><small>${s.current ? t`This device` : t`Last used ${dateTime(new Date(s.lastSeenAt))}`}, network ${s.network}</small></span></div>${!s.current && html`<button type="button" class="text-button" data-session="${s.id}">Sign out</button>`}</li>`)}</ul></section>
         <section><h2>Recent activity</h2><ul class="entries">${data.events.map(e => html`<li class="entry"><div class="entry-main"><time datetime="${e.at}">${dateTime(new Date(e.at))}</time><span class="entry-name"><strong class="${e.kind === 'sign-in-failed' ? 'bad' : ''}">${eventNames[e.kind] ?? e.kind}${e.times > 1 && t` (${plural(e.times, 'time')})`}</strong><small>${device(e.client)}, network ${e.network}</small></span></div></li>`)}</ul></section>`;
+}
+
+function addPasskey(sessions) {
+    const thisDevice = device(sessions.find(s => s.current)?.client ?? '');
+    confirmIdentity(t`Add a passkey`, html`<p>Your device or password manager keeps the passkey. Only the public half of it is stored here.</p>`, t`Continue`, async (identity, form) => {
+        const passkey = await createPasskey(await post('account/passkeys/start', identity));
+        await post('account/passkeys', { passkey, name: form.get('name').trim() || thisDevice });
+        toast(t`Passkey added. You can sign in with it from now on.`);
+        await refresh();
+    }, { fields: html`<div class="field"><label for="passkey-name">Name (optional)</label><input id="passkey-name" name="name" maxlength="60" autocomplete="off" placeholder="${thisDevice}"></div>` });
+}
+
+async function removePasskey(button) {
+    if (!await confirmDialog(t`Remove this passkey?`, t`It can no longer be used to sign in. Your password keeps working.`, t`Remove`)) return;
+    attempt(button, async () => {
+        forgetPasskey((await remove(`account/passkeys/${button.dataset.passkey}`)).credentialId);
+        toast(t`Passkey removed.`);
+        await refresh();
+    });
 }
 
 function setUpSecondStep() {
@@ -122,15 +157,16 @@ function setUpSecondStep() {
     });
 }
 
-function readySecurity(root) {
+function readySecurity(root, data) {
     if (session.me.guest) return;
     handleForm($('#password', root), async (values, form) => {
-        await post('account/change-password', values);
+        await post('account/change-password', values.oldPassword ? values : { newPassword: values.newPassword, passkey: await askPasskey() });
         form.reset();
         toast(t`Password changed. Other devices were signed out.`);
         await refresh();
     });
     const acts = {
+        'add-passkey': () => addPasskey(data.sessions),
         'second-step-on': setUpSecondStep,
         'second-step-off': () => confirmIdentity(t`Turn off two-step sign-in?`, html`<p>Your password alone will be enough to sign in.</p>`, t`Turn off`, async identity => { await post('account/second-step/disable', identity); toast(t`Two-step sign-in is off.`); await refresh(); }, { danger: true }),
         codes: () => confirmIdentity(t`Create new recovery codes`, html`<p>The codes you saved before stop working.</p>`, t`Create codes`, async identity => { const { recoveryCodes } = await post('account/recovery-codes', identity); showRecoveryCodes(recoveryCodes, refresh); }),
@@ -139,6 +175,7 @@ function readySecurity(root) {
     root.addEventListener('click', event => {
         const button = event.target.closest('button');
         if (button?.dataset.act) acts[button.dataset.act]();
+        if (button?.dataset.passkey) removePasskey(button);
         if (button?.dataset.session) attempt(button, async () => { await remove(`account/sessions/${button.dataset.session}`); toast(t`That device is signed out.`); await refresh(); });
     });
 }

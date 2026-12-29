@@ -439,6 +439,7 @@ module Program =
                 route "/api/reports/monthly" >=> withAnalyticsGate getMonthlyReportHandler
                 route "/api/me" >=> AccountApi.meHandler
                 route "/api/account/sessions" >=> AccountApi.sessionsHandler
+                route "/api/account/passkeys" >=> PasskeyApi.passkeys
                 route "/api/account/export" >=> AccountApi.exportHandler
             ]
             POST >=> choose [
@@ -467,6 +468,9 @@ module Program =
                 route "/api/account/second-step/enable" >=> AccountApi.enableTotpHandler
                 route "/api/account/second-step/disable" >=> AccountApi.disableTotpHandler
                 route "/api/account/recovery-codes" >=> AccountApi.recoveryCodesHandler
+                route "/api/account/passkeys" >=> PasskeyApi.add
+                route "/api/account/passkeys/start" >=> PasskeyApi.startAdding
+                route "/api/account/passkeys/confirm" >=> PasskeyApi.startConfirming
                 route "/api/account/claim" >=> AccountApi.claimHandler
                 route "/api/account/clear" >=> AccountApi.clearRecordsHandler
                 route "/api/account/delete" >=> AccountApi.deleteAccountHandler
@@ -486,6 +490,7 @@ module Program =
                 routef "/api/integrations/csharp/alerts/%s" dismissCSharpPriceHandler
                 routef "/api/expenses/%i" deleteExpenseHandler
                 routef "/api/account/sessions/%s" AccountApi.endSessionHandler
+                routef "/api/account/passkeys/%i" PasskeyApi.remove
                 routef "/api/budgets/%s" deleteBudgetHandler
                 routef "/api/incomes/%i" PlanningApi.deleteIncome
                 routef "/api/goals/%i/entries/%i" PlanningApi.deleteGoalEntry
@@ -507,6 +512,8 @@ module Program =
             POST >=> route "/api/login" >=> AccountApi.loginHandler
             POST >=> route "/api/register" >=> AccountApi.registerHandler
             POST >=> route "/api/logout" >=> AccountApi.logoutHandler
+            POST >=> route "/api/passkey/start" >=> PasskeyApi.startSignIn
+            POST >=> route "/api/passkey/login" >=> PasskeyApi.signIn
             POST >=> route "/api/recover" >=> AccountApi.recoverHandler
             POST >=> route "/api/guest" >=> AccountApi.guestHandler
             GET >=> route "/api/playground" >=> ReviewApi.playground
@@ -620,6 +627,8 @@ module Program =
                         limited (TimeSpan.FromHours 1.0) (path + ":" + ip) 10
                     elif path = "/api/login" || path = "/api/recover" then
                         fixedWindow ("auth:" + ip) 10
+                    elif path.StartsWith("/api/passkey/") then
+                        fixedWindow ("passkey:" + ip) 20
                     elif (not (HttpMethods.IsGet ctx.Request.Method) && (path.StartsWith("/api/imports") || path.StartsWith("/api/integrations/csharp") || path.StartsWith("/api/account/"))) || path = "/api/account/export" || path = "/api/anomalies/run" || path = "/api/demo-data" || path = "/api/expenses/import-csv" then
                         fixedWindow ("heavy:" + principalId) 15
                     elif path.StartsWith("/api/") then

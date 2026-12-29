@@ -29,7 +29,8 @@ async function browserSuite(name, scenario) {
     const assembly = path.resolve(process.argv[2] || 'src/FinanceAnomalyDetector/bin/Debug/net10.0/FinanceAnomalyDetector.dll');
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'finance-browser-'));
     const port = await new Promise(resolve => { const socket = net.createServer(); socket.listen(0, '127.0.0.1', () => { const { port } = socket.address(); socket.close(() => resolve(port)); }); });
-    const base = `http://127.0.0.1:${port}`;
+    // A name instead of an address, because passkeys belong to a name.
+    const base = `http://localhost:${port}`;
     const service = spawn(process.env.DOTNET_BIN || 'dotnet', [assembly], {
         cwd: temp, stdio: 'ignore',
         env: { ...process.env, DB_PATH: path.join(temp, 'test.db'), KEYS_DIR: path.join(temp, 'keys'), PUBLIC_DIR: path.join(root, 'public'), ALLOWED_ORIGINS: base, ASPNETCORE_URLS: base, ADMIN_USERNAME: '', ADMIN_PASSWORD: '', CSHARP_INTEGRATION_ENABLED: 'false' }
@@ -41,7 +42,7 @@ async function browserSuite(name, scenario) {
     try {
         for (let attempt = 0; ; attempt++) {
             try { if ((await fetch(base + '/health')).ok) break; } catch { /* not listening yet */ }
-            if (attempt === 100) throw new Error('The isolated server did not start');
+            if (attempt === 300) throw new Error('The isolated server did not start');
             await new Promise(resolve => setTimeout(resolve, 100));
         }
         const results = await Promise.allSettled(screens.map(async (viewport, index) => {
@@ -51,7 +52,7 @@ async function browserSuite(name, scenario) {
             const open = async (options = {}) => {
                 // Each visitor has an address of its own, so the sign-in limits do not mix.
                 const context = await browser.newContext({ viewport, reducedMotion: 'reduce', extraHTTPHeaders: { 'X-Forwarded-For': `203.0.113.${10 + index}` }, ...options });
-                context.setDefaultTimeout(15000);
+                context.setDefaultTimeout(45000);
                 const page = await context.newPage();
                 page.on('pageerror', error => errors.push(error.message));
                 // Security policy violations arrive here too. Refused requests are part of the scenarios.

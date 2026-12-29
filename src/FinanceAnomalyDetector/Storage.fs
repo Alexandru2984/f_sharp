@@ -155,6 +155,12 @@ module Storage =
             CREATE INDEX IF NOT EXISTS IX_SecurityEvents_User ON SecurityEvents(UserId, Id);
             CREATE TABLE IF NOT EXISTS RecoveryCodes(
                 UserId INTEGER NOT NULL REFERENCES Users(Id), CodeHash TEXT NOT NULL, PRIMARY KEY(UserId, CodeHash));
+            CREATE TABLE IF NOT EXISTS Passkeys(
+                Id INTEGER PRIMARY KEY AUTOINCREMENT, UserId INTEGER NOT NULL REFERENCES Users(Id) ON DELETE CASCADE,
+                CredentialId BLOB NOT NULL UNIQUE, PublicKey BLOB NOT NULL, Name TEXT NOT NULL,
+                SignCount INTEGER NOT NULL, Transports TEXT NOT NULL, BackupEligible INTEGER NOT NULL, BackedUp INTEGER NOT NULL,
+                CreatedAt DATETIME NOT NULL, LastUsedAt DATETIME);
+            CREATE INDEX IF NOT EXISTS IX_Passkeys_User ON Passkeys(UserId);
             CREATE TABLE IF NOT EXISTS Preferences(
                 UserId INTEGER PRIMARY KEY REFERENCES Users(Id), TimeZone TEXT NOT NULL DEFAULT '',
                 Currency TEXT NOT NULL DEFAULT '', DetectionJson TEXT NOT NULL DEFAULT '');
@@ -210,10 +216,10 @@ module Storage =
     let accountTables =
         [ "Anomalies"; "AnomalyMutes"; "GoalEntries"; "Goals"; "Incomes"; "CategoryRules"; "ImportProfiles"; "ImportBatches"
           "Expenses"; "Budgets"; "IntegrationPriceAlerts"; "PlannedSubscriptions"; "CSharpConnections"; "Preferences"
-          "RecoveryCodes"; "SecurityEvents"; "Sessions" ]
+          "RecoveryCodes"; "Passkeys"; "SecurityEvents"; "Sessions" ]
 
     /// Kept when an account is emptied but not closed.
-    let private credentialTables = set [ "Preferences"; "RecoveryCodes"; "SecurityEvents"; "Sessions" ]
+    let private credentialTables = set [ "Preferences"; "RecoveryCodes"; "Passkeys"; "SecurityEvents"; "Sessions" ]
 
     let private eraseTables userId tables closeAccount =
         use conn = new SqliteConnection(connectionString)

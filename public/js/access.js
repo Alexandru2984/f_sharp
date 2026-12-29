@@ -2,6 +2,7 @@
 import { $, attempt, fill, formProblem, handleForm, html, openDialog, post, saveFile } from './core.js';
 import { enterApp, languageSwitch } from './shared.js';
 import { t } from './i18n.js';
+import { passkeysWork, usePasskey } from './passkeys.js';
 
 const password = (id, label, autocomplete, hint) => html`<div class="field"><label for="${id}">${label}</label>
     <div class="reveal"><input id="${id}" name="password" type="password" required maxlength="72" ${autocomplete === 'new-password' && html`minlength="12"`} autocomplete="${autocomplete}" ${hint && html`aria-describedby="${id}-hint"`}>
@@ -61,7 +62,8 @@ export const login = {
     view: () => html`<section class="access"><h1 tabindex="-1">Sign in</h1>
         <form>${username}${password('password', t`Password`, 'current-password')}<div id="second-step"></div>
             <label class="check"><input type="checkbox" name="remember"> Keep me signed in on this device</label>
-            ${formProblem}<div class="actions"><button type="submit" class="button">Sign in</button><a href="#recover">Forgot your password?</a></div></form>
+            ${formProblem}<div class="actions"><button type="submit" class="button">Sign in</button><a href="#recover">Forgot your password?</a></div>
+            ${passkeysWork() && html`<div class="actions"><button type="button" class="button plain" data-passkey>Sign in with a passkey</button></div>`}</form>
         <p class="aside">New here? <a href="#register">Create an account</a></p>${demoOffer}${languageSwitch}</section>`,
     ready(root) {
         wireReveal(root);
@@ -77,6 +79,11 @@ export const login = {
             }
             await enterApp();
         });
+        $('[data-passkey]', root)?.addEventListener('click', event => attempt(event.currentTarget, async () => {
+            $('.form-problem', root).textContent = '';
+            await post('passkey/login', { passkey: await usePasskey(await post('passkey/start')), remember: $('[name="remember"]', root).checked });
+            await enterApp();
+        }, message => { $('.form-problem', root).textContent = message; }));
     }
 };
 

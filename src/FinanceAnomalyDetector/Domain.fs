@@ -142,7 +142,10 @@ type SignInRequest = {
 }
 
 type RecoverRequest = { Username : string; RecoveryCode : string; Code : string; NewPassword : string }
-type ConfirmRequest = { Password : string; Code : string }
+/// The password, with a code when the second step is on, or the answer of a passkey.
+type ConfirmRequest = { Password : string; Code : string; Passkey : string }
+type PasskeySignInRequest = { Passkey : string; Remember : bool }
+type PasskeyRequest = { Passkey : string; Name : string }
 type ClaimRequest = { Username : string; Password : string; KeepData : bool }
 type GuestRequest = { TimeZone : string }
 type TotpEnableRequest = { Code : string }
@@ -187,6 +190,8 @@ type ExpensePage = {
 type ChangePasswordRequest = {
     OldPassword : string
     NewPassword : string
+    /// Can stand in for a forgotten password.
+    Passkey : string
 }
 
 [<CLIMutable>]

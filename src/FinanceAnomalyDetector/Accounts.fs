@@ -191,7 +191,7 @@ module Accounts =
     // ---- export ----
 
     /// Secrets and digests are useless to the owner and stay out of the export.
-    let private hiddenColumns = set [ "Sessions.Id"; "CSharpConnections.TokenCiphertext"; "ImportProfiles.Signature" ]
+    let private hiddenColumns = set [ "Sessions.Id"; "Passkeys.CredentialId"; "Passkeys.PublicKey"; "CSharpConnections.TokenCiphertext"; "ImportProfiles.Signature" ]
 
     /// Writes everything the account holds, row by row.
     let export userId (output: IO.Stream) = task {

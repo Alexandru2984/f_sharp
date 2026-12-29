@@ -53,6 +53,7 @@ curl -b jar $SITE/api/anomalies</code></pre></section>
 <section id="sign-in"><h2>Signing in</h2><div class="table api"><table><thead><tr><th scope="col">Request</th><th scope="col">What it does</th></tr></thead><tbody>
 <tr><th scope="row"><code>POST /api/register</code></th><td>Create an account. Answers with eight recovery codes, shown only once.</td></tr>
 <tr><th scope="row"><code>POST /api/login</code></th><td>Sign in. Send <code>code</code> too after an answer with <code>second-factor-required</code>.</td></tr>
+<tr><th scope="row"><code>POST /api/passkey/start, login</code></th><td>Sign in with a passkey, from a browser.</td></tr>
 <tr><th scope="row"><code>POST /api/recover</code></th><td>Set a new password with a recovery code.</td></tr>
 <tr><th scope="row"><code>POST /api/guest</code></th><td>Open a private demo for 24 hours.</td></tr>
 <tr><th scope="row"><code>POST /api/logout</code></th><td>End this session.</td></tr>
@@ -112,6 +113,7 @@ curl -b jar $SITE/api/anomalies</code></pre></section>
 <tr><th scope="row"><code>GET /api/account/sessions</code></th><td>Open sessions and security events. DELETE with an id ends one.</td></tr>
 <tr><th scope="row"><code>POST /api/account/revoke-sessions</code></th><td>Sign out everywhere.</td></tr>
 <tr><th scope="row"><code>POST /api/account/change-password</code></th><td>Change the password. Other sessions end.</td></tr>
+<tr><th scope="row"><code>GET, POST /api/account/passkeys</code></th><td>Passkeys of the account. DELETE with an id removes one.</td></tr>
 <tr><th scope="row"><code>POST /api/account/second-step/start, enable, disable</code></th><td>Two-step sign-in.</td></tr>
 <tr><th scope="row"><code>POST /api/account/recovery-codes</code></th><td>New recovery codes.</td></tr>
 <tr><th scope="row"><code>POST /api/account/claim</code></th><td>Turn the demo into an account.</td></tr>

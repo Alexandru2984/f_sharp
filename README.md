@@ -47,6 +47,7 @@ The rules are explained for users at [`/how-it-works`](public/how-it-works.html)
 ### Account
 
 - Username and password, no email. Eight single-use recovery codes replace the email reset.
+- Passkeys: sign-in with a fingerprint, face or PIN. A passkey can also confirm sensitive actions and replace a forgotten password.
 - Two-step sign-in with any authenticator app, a list of open sessions and of security events.
 - Full JSON export, erasing of all records and deletion of the account, without asking anybody.
 - A private 24-hour demo that can be turned into an account.
@@ -69,6 +70,7 @@ src/FinanceAnomalyDetector/
   AnomalyRules.fs, AnomalyEngine.fs    # pure rules; settings, memory of decisions, background runs
   CsvImport.fs, BankCsv.fs, ImportWorkflow.fs  # parsing; previews, duplicates, undo
   Storage.fs, Accounts.fs, Planning.fs # SQLite: records, sessions and codes, income, goals and rules
+  Passkeys.fs                          # stored public keys; WebAuthn checks by ASP.NET Core
   Review.fs, Playground.fs             # overview and reports; the statement on the start page
   Http.fs, *Api.fs, Program.fs         # handlers, routes, middleware, configuration
 tests/                                 # unit and database tests
@@ -173,7 +175,7 @@ Daily verified snapshots use `finance-backup.timer`; private archives in
 and foreign keys, refuses a missing source and publishes archives atomically.
 
 Security controls: exact-origin checks on every change, sessions stored on the server and revocable one by one, bcrypt,
-two-step sign-in with replay protection, attempt limits per account and per address, tenant-scoped SQL, a strict
+passkeys that require user verification, two-step sign-in with replay protection, attempt limits per account and per address, tenant-scoped SQL, a strict
 Content Security Policy with Trusted Types, neutralised CSV formulas, bounded uploads and memory, a storage ceiling, a
 dedicated system user with a system call filter, and root-owned release files. New passwords need 12 characters, at most
 72 UTF-8 bytes, and may not be a common one.

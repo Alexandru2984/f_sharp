@@ -226,6 +226,76 @@ async function account({ base, width, check, app, open }, page) {
     check(await other.locator('#code').count() === 0, 'a deleted account cannot sign in');
 }
 
+/** A virtual authenticator answers as a phone with a fingerprint would. */
+async function passkeys({ base, width, check, app, open }) {
+    const page = await open(), { go, said, sound } = app(page);
+    const browser = await page.context().newCDPSession(page);
+    await browser.send('WebAuthn.enable');
+    const { authenticatorId } = await browser.send('WebAuthn.addVirtualAuthenticator', { options: {
+        protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+    const keys = async () => (await browser.send('WebAuthn.getCredentials', { authenticatorId })).credentials;
+    const verified = isUserVerified => browser.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified });
+    const signOut = async () => { await page.evaluate(() => fetch('/api/logout', { method: 'POST' })); await page.goto(base + '/app'); await page.locator('h1', { hasText: 'Sign in' }).waitFor(); };
+
+    await page.goto(base + '/app#register');
+    await page.locator('#username').fill(`keys.${width}`);
+    await page.locator('#password').fill(password);
+    await page.locator('form [type="submit"]').click();
+    await page.locator('#codes-saved').check();
+    await page.locator('[data-done]').click();
+
+    // Adding one needs the password.
+    await go('settings?tab=security');
+    await page.locator('[data-act="add-passkey"]').click();
+    check(await page.locator('[data-with-passkey]').count() === 0, 'an account without passkeys is asked for its password');
+    await page.locator('#confirm-password').fill('not the password');
+    await page.locator('dialog [type="submit"]').click();
+    await page.locator('dialog .form-problem', { hasText: 'incorrect' }).waitFor();
+    await page.locator('#passkey-name').fill('My <b>phone</b>');
+    await page.locator('#confirm-password').fill(password);
+    await page.locator('dialog [type="submit"]').click();
+    await said('Passkey added');
+    await page.locator('.entry strong', { hasText: 'My <b>phone</b>' }).waitFor();
+    await page.locator('[data-passkey]').waitFor();
+    check((await keys()).length === 1 && (await keys())[0].isResidentCredential, 'the device holds one discoverable key');
+    await sound('security with a passkey', true);
+
+    // It signs in without a name, a password or a code, but only for a person the device knows.
+    await signOut();
+    await verified(false);
+    await page.locator('[data-passkey]').click();
+    await page.locator('.form-problem', { hasText: 'No passkey was used' }).waitFor();
+    await verified(true);
+    await page.locator('[data-passkey]').click();
+    await page.locator('h1', { hasText: 'Your statement is empty' }).waitFor();
+
+    // It confirms in place of the password, also for a new one. The same device is not added twice.
+    await go('settings?tab=security');
+    await page.locator('[data-act="add-passkey"]').click();
+    await sound('confirming with a passkey');
+    await page.locator('[data-with-passkey]').click();
+    await page.locator('dialog .form-problem', { hasText: 'already has a passkey' }).waitFor();
+    await page.locator('dialog .button[data-close]').click();
+    await page.locator('#new-password').fill('four calm green otters');
+    await page.locator('#password [type="submit"]').click();
+    await said('Password changed');
+    await page.locator('.entry', { hasText: 'Signed in with a passkey' }).waitFor();
+
+    // A removed key stops working even if the device still has it.
+    const [key] = await keys();
+    await page.locator('[data-passkey]').click();
+    await page.locator('dialog [data-yes]').click();
+    await said('Passkey removed');
+    if ((await keys()).length === 0) await browser.send('WebAuthn.addCredential', { authenticatorId, credential: key });
+    await signOut();
+    await page.locator('[data-passkey]').click();
+    await page.locator('.form-problem', { hasText: 'not accepted' }).waitFor();
+    await page.locator('#username').fill(`keys.${width}`);
+    await page.locator('#password').fill('four calm green otters');
+    await page.locator('form [type="submit"]').click();
+    await page.locator('h1', { hasText: 'Your statement is empty' }).waitFor();
+}
+
 /** The same pages in Romanian: chosen by the browser, kept by the person, with no English left. */
 async function romanian({ base, check, open, app, shot }) {
     const page = await open({ locale: 'ro-RO' });
@@ -281,5 +351,5 @@ async function romanian({ base, check, open, app, shot }) {
 }
 
 browserSuite('product', async tools => {
-    await Promise.all([publicPages(tools), everyPage(tools), romanian(tools), demo(tools).then(page => account(tools, page))]);
+    await Promise.all([publicPages(tools), everyPage(tools), romanian(tools), passkeys(tools), demo(tools).then(page => account(tools, page))]);
 }).catch(error => { console.error(error); process.exitCode = 1; });
