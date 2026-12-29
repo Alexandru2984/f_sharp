@@ -77,6 +77,9 @@ paths:
               properties:
                 oldPassword:
                   type: string
+                passkey:
+                  type: string
+                  description: Can stand in for oldPassword; answer to /api/account/passkeys/confirm
                 newPassword:
                   type: string
                   minLength: 12
@@ -674,6 +677,38 @@ paths:
           description: Not committed yet
         '429':
           description: Concurrency/rate limit
+  /api/passkey/start:
+    post:
+      summary: Ask for a passkey sign-in
+      security: []
+      responses:
+        '200':
+          description: WebAuthn request options; the challenge is kept in a cookie for 5 minutes
+        '429':
+          description: Too many requests from this address
+  /api/passkey/login:
+    post:
+      summary: Sign in with a passkey, without a password or code
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - passkey
+              properties:
+                passkey:
+                  type: string
+                  description: The answer of the browser as JSON text, with binary values in base64url
+                remember:
+                  type: boolean
+      responses:
+        '200':
+          description: Signed in
+        '401':
+          description: Not accepted
   /api/recover:
     post:
       summary: Set a new password with a recovery code
@@ -1246,6 +1281,77 @@ paths:
           description: Ended
         '404':
           description: Not found
+  /api/account/passkeys:
+    get:
+      summary: Passkeys of the account
+      responses:
+        '200':
+          description: '[{ id, name, createdAt, lastUsedAt }]'
+    post:
+      summary: Add the passkey the browser created
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - passkey
+              properties:
+                passkey:
+                  type: string
+                  description: The answer of the browser as JSON text, with binary values in base64url
+                name:
+                  type: string
+                  maxLength: 60
+                  description: The browser and system when empty
+      responses:
+        '200':
+          description: Added
+        '400':
+          description: Not accepted, or an invalid name
+        '409':
+          description: The account has 10 passkeys
+  /api/account/passkeys/start:
+    post:
+      summary: Ask for a new passkey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Confirmation'
+      responses:
+        '200':
+          description: WebAuthn creation options; the challenge is kept in a cookie for 5 minutes
+        '400':
+          description: Wrong password
+        '401':
+          description: Wrong code
+        '409':
+          description: The account has 10 passkeys, or is a demo
+  /api/account/passkeys/confirm:
+    post:
+      summary: Ask for a passkey that confirms an action
+      responses:
+        '200':
+          description: WebAuthn request options for the passkeys of the account
+        '409':
+          description: No passkeys
+  /api/account/passkeys/{id}:
+    delete:
+      summary: Remove a passkey
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: '{ credentialId }'
+        '404':
+          description: Not found
   /api/account/second-step/start:
     post:
       summary: Begin two-step sign-in
@@ -1541,9 +1647,11 @@ components:
           maxLength: 100
     Confirmation:
       type: object
-      required:
-      - password
+      description: The password, with a code when two-step sign-in is on; or the answer of a passkey
       properties:
+        passkey:
+          type: string
+          description: Answer to /api/account/passkeys/confirm as JSON text
         password:
           type: string
           maxLength: 128

@@ -53,7 +53,7 @@ def main():
             return parsed, response.headers
 
         try:
-            for _ in range(100):
+            for _ in range(300):
                 if proc.poll() is not None:
                     raise RuntimeError('Isolated server failed to start')
                 try:

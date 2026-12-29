@@ -40,6 +40,7 @@
 <section><h2>Your account</h2>
 <ul><li>The username you choose, and a bcrypt hash of your password. The password itself is not stored.</li>
 <li>Hashes of your recovery codes. If you turn on two-step sign-in, its secret is stored encrypted.</li>
+<li>If you add passkeys, their public keys, names and dates of use. Your fingerprint, face or PIN never leaves your device.</li>
 <li>A list of your open sessions and your last 50 security events: the time, the kind of browser and a shortened network address such as 203.0.113.*. You can see both in Settings.</li></ul></section>
 <section><h2>Your money</h2>
 <ul><li>The expenses, income, budgets, goals, category rules and settings you enter.</li>
@@ -50,6 +51,7 @@
 <section><h2>Cookies and browser storage</h2>
 <ul><li>One cookie keeps you signed in: up to 8 hours without use, or 30 days if you ask to stay signed in.</li>
 <li>One cookie remembers that this browser has signed in before, so that somebody guessing your password elsewhere cannot lock you out.</li>
+<li>While you use a passkey, a cookie holds its one-time challenge for at most 5 minutes.</li>
 <li>Your choice of language, light or dark, and the fact that you are signed in, are kept in the browser.</li></ul>
 <p>None of them is used for advertising or analytics. The pages load no scripts, fonts or images from other companies.</p></section>
 <section><h2>Who else is involved</h2>
@@ -64,7 +66,7 @@
 <section><h2>Security</h2>
 <p>Connections use HTTPS. Sessions can be ended from the server, sign-in attempts are limited, and changing the password signs out every other device. No service can promise that nothing will ever go wrong, so import only what you are comfortable storing here.</p></section>
 <section id="contact"><h2>Questions and problems</h2>
-<p>Write to <!--email_off--><a href="mailto:support@micutu.com">support@micutu.com</a><!--/email_off-->, also to report a security problem. Do not send passwords, codes or bank files. The service knows no email address of yours, so a lost password can only be replaced with a recovery code, not by email.</p></section>
+<p>Write to <!--email_off--><a href="mailto:support@micutu.com">support@micutu.com</a><!--/email_off-->, also to report a security problem. Do not send passwords, codes or bank files. The service knows no email address of yours, so a lost password can only be replaced with a passkey or a recovery code, not by email.</p></section>
 </main>
 <footer class="site-foot"><div class="wrap"><p>Finance Anomaly Detector</p><nav aria-label="Footer"><a href="/how-it-works">How the checks work</a><a href="/privacy">Privacy</a><a href="/privacy#contact">Contact</a><a href="/docs">API</a><a href="/app">Sign in</a></nav></div></footer>
 </body>

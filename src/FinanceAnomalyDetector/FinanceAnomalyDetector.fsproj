@@ -16,6 +16,7 @@
     <Compile Include="Totp.fs" />
     <Compile Include="Storage.fs" />
     <Compile Include="Accounts.fs" />
+    <Compile Include="Passkeys.fs" />
     <Compile Include="Clock.fs" />
     <Compile Include="Planning.fs" />
     <Compile Include="CSharpIntegration.fs" />
@@ -31,6 +32,7 @@
     <Compile Include="Playground.fs" />
     <Compile Include="Http.fs" />
     <Compile Include="AccountApi.fs" />
+    <Compile Include="PasskeyApi.fs" />
     <Compile Include="PlanningApi.fs" />
     <Compile Include="ReviewApi.fs" />
     <Compile Include="Program.fs" />

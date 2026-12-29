@@ -1,3 +1,4 @@
+[<Xunit.Collection("storage")>]
 module StorageEngineTests
 
 open System
@@ -8,7 +9,7 @@ open TestHelpers
 open Dapper
 open Microsoft.Data.Sqlite
 
-// All storage-touching tests live in this single module: Storage keeps one
+// All storage-touching tests belong to this collection: Storage keeps one
 // process-wide connection string, so they must share the same temp database.
 let private dbPath = Path.Combine(AppContext.BaseDirectory, sprintf "fad-tests-%O.db" (Guid.NewGuid()))
 
@@ -19,7 +20,7 @@ let private initDb =
         Storage.configure dbPath
         Storage.initDb ())
 
-let private freshUser () =
+let freshUser () =
     initDb.Force()
     let user = Storage.createUser (sprintf "user_%O" (Guid.NewGuid())) "hash"
     user.Id

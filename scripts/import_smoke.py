@@ -59,7 +59,7 @@ def main():
                 return body, {'Content-Type': f'multipart/form-data; boundary={boundary}'}
 
             try:
-                for _ in range(100):
+                for _ in range(300):
                     try:
                         urllib.request.urlopen(origin+'/health',timeout=.3).close()
                         break

@@ -241,6 +241,36 @@ def review(server):
     assert leo('POST', '/api/expenses/bulk', {'ids': ids, 'action': 'delete'})['changed'] == 3
 
 
+def passkeys(server):
+    """The browser suite covers real answers; here nothing but a real one may get through."""
+    lea, guest = Client(server, 'lea', '192.0.2.70').register(), Client(server, 'guest', '192.0.2.71')
+    asked = guest('POST', '/api/passkey/start')
+    assert asked['userVerification'] == 'required' and asked['allowCredentials'] == [] and len(asked['challenge']) >= 43
+    cookie = guest.headers['Set-Cookie'].lower()
+    assert cookie.startswith('__host-') and 'httponly' in cookie and 'secure' in cookie and 'samesite=strict' in cookie, cookie
+    guest.cookie = server.cookies(guest.headers)
+    for answer in ({}, {'passkey': ''}, {'passkey': '{}'}, {'passkey': 'x' * 5000}):
+        guest('POST', '/api/passkey/login', answer, 401)
+    guest.cookie = ''
+    guest('POST', '/api/guest', {'timeZone': 'UTC'})
+    guest.cookie = server.cookies(guest.headers)
+    guest('POST', '/api/account/passkeys/start', {'password': 'x'}, 409)
+    guest('POST', '/api/account/passkeys', {'passkey': '{}'}, 401)
+
+    lea('POST', '/api/account/passkeys/confirm', {}, 409)
+    lea('POST', '/api/account/passkeys/start', {}, 400)
+    # A made-up passkey is no way around the password.
+    for path in ('passkeys/start', 'second-step/start', 'recovery-codes', 'clear', 'delete'):
+        lea('POST', '/api/account/' + path, {'passkey': '{}'}, 400)
+    lea('POST', '/api/account/change-password', {'passkey': '{}', 'newPassword': 'some long new password'}, 400)
+    assert lea('POST', '/api/account/passkeys/start', {'password': PASSWORD})['user']['name'] == 'lea'
+    lea('POST', '/api/account/passkeys', {'passkey': '{}', 'name': 'two\nlines'}, 400)
+    lea('POST', '/api/account/passkeys', {'passkey': '{}'}, 400)
+    lea('DELETE', '/api/account/passkeys/1', expect=404)
+    assert lea('GET', '/api/account/passkeys') == [] and lea('GET', '/api/me')['passkeys'] == 0
+    lea.sign_in()
+
+
 def own_data(server):
     kim, kai = Client(server, 'kim', '192.0.2.60').register(), Client(server, 'kai', '192.0.2.61').register()
     for client in (kim, kai):
@@ -280,12 +310,12 @@ def public(server):
 
 
 def main():
-    checks = (second_step, recovery, guests, planning, review, own_data, public)
+    checks = (second_step, recovery, guests, planning, review, passkeys, own_data, public)
     with Server(Path(sys.argv[1]).resolve()) as server, ThreadPoolExecutor(len(checks)) as pool:
         for run in [pool.submit(check, server) for check in checks]:
             run.result()
         assert b'Unhandled' not in Path(server.log.name).read_bytes()
-    print('PASS: second step, recovery codes, guests, income, goals, rules, findings, detection settings, reports, bulk changes, export and deletion')
+    print('PASS: second step, recovery codes, passkeys, guests, income, goals, rules, findings, detection settings, reports, bulk changes, export and deletion')
 
 
 if __name__ == '__main__':

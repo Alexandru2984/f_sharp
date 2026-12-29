@@ -18,7 +18,7 @@ module AccountApi =
     let DeviceCookie = "__Host-FinanceDevice"
 
     let private provider (ctx: HttpContext) = ctx.RequestServices.GetRequiredService<IDataProtectionProvider>()
-    let private record (ctx: HttpContext) userId kind =
+    let record (ctx: HttpContext) userId kind =
         Accounts.record userId kind (Security.describeClient (ctx.Request.Headers.UserAgent.ToString())) (Security.describeNetwork ctx.Connection.RemoteIpAddress) DateTime.UtcNow
 
     // ---- passwords ----
@@ -65,7 +65,7 @@ module AccountApi =
         | Some id -> "device:" + id
         | None -> "account:" + name
 
-    let private rememberDevice (ctx: HttpContext) (username: string) =
+    let rememberDevice (ctx: HttpContext) (username: string) =
         let value = (deviceProtector ctx).Protect(username.ToLowerInvariant() + "|" + Guid.NewGuid().ToString("N"))
         ctx.Response.Cookies.Append(DeviceCookie, value,
             CookieOptions(HttpOnly=true, Secure=true, SameSite=SameSiteMode.Strict, Path="/", MaxAge=Nullable(TimeSpan.FromDays 180.0)))
@@ -233,23 +233,33 @@ module AccountApi =
     /// A borrowed session must not be a way to try out passwords either.
     let private confirmKey (userId: int) = "confirm:" + string userId
 
+    let private confirmedByPasskey ctx (user: User) (credential: string) = task {
+        match! Passkeys.finishUsing ctx (Passkeys.confirming user.Id) credential with
+        | Some owner -> return owner.Id = user.Id
+        | None -> return false
+    }
+
     /// Runs the action only after the password, and the code when the second
-    /// step is on, were entered again. Guests have neither.
-    let private confirmed guestAllowed (password: string) (code: string) (action: User -> HttpHandler) : HttpHandler = fun next ctx -> task {
+    /// step is on, were entered again, or a passkey was used. Guests have none.
+    let confirmed guestAllowed (dto: ConfirmRequest) (action: User -> HttpHandler) : HttpHandler = fun next ctx -> task {
         match Storage.getUserById (getUserId ctx) with
         | None -> return! failWith 401 "Unauthorized" next ctx
         | Some user when user.IsGuest ->
             if guestAllowed then return! action user next ctx
             else return! conflict "Create an account first; guest access has no password." next ctx
+        | Some user when not (String.IsNullOrEmpty dto.Passkey) ->
+            let! verified = confirmedByPasskey ctx user dto.Passkey
+            if verified then return! action user next ctx
+            else return! badRequest "That passkey was not accepted. Try again." next ctx
         | Some user ->
             let key = confirmKey user.Id
             match attempts.TryTake(key, DateTime.UtcNow) with
             | Some wait -> return! tooManyAttempts wait next ctx
             | None ->
-                let! verified = verifyBounded (Some user) password
+                let! verified = verifyBounded (Some user) dto.Password
                 if not verified then return! badRequest "Current password is incorrect" next ctx
                 else
-                    match checkSecondStep ctx key user code true with
+                    match checkSecondStep ctx key user dto.Code true with
                     | Some problem -> return! problem next ctx
                     | None ->
                         attempts.Clear key
@@ -262,7 +272,10 @@ module AccountApi =
         match attempts.TryTake(key, DateTime.UtcNow) with
         | Some wait -> return! tooManyAttempts wait next ctx
         | None ->
-        let! verified = verifyBounded user dto.OldPassword
+        let! verified =
+            match user with
+            | Some user when not (String.IsNullOrEmpty dto.Passkey) -> confirmedByPasskey ctx user dto.Passkey
+            | _ -> verifyBounded user dto.OldPassword
         match user with
         | Some user when verified ->
             attempts.Clear key
@@ -277,9 +290,8 @@ module AccountApi =
                 record ctx user.Id "password-changed"
                 do! signIn ctx (Storage.getUserById user.Id).Value remember
                 return! success next ctx
-        | _ -> return! badRequest "Current password is incorrect" next ctx
+        | _ -> return! badRequest (if String.IsNullOrEmpty dto.Passkey then "Current password is incorrect" else "That passkey was not accepted. Try again.") next ctx
     })
-
 
     // ---- who is signed in ----
 
@@ -290,13 +302,13 @@ module AccountApi =
             let preferences = Storage.getPreferences user.Id
             json {| username=user.Username; guest=user.IsGuest
                     expiresAt=(user.ExpiresAt |> Option.ofNullable |> Option.map (fun d -> DateTime.SpecifyKind(d, DateTimeKind.Utc)))
-                    secondStep=usesSecondStep user; recoveryCodesLeft=Accounts.recoveryCodesLeft user.Id
+                    secondStep=usesSecondStep user; passkeys=Passkeys.count user.Id; recoveryCodesLeft=Accounts.recoveryCodesLeft user.Id
                     timeZone=preferences.TimeZone; currency=preferences.Currency |} next ctx
 
     // ---- second step setup ----
 
     let startTotpHandler : HttpHandler = withBody<ConfirmRequest> (fun dto ->
-        confirmed false dto.Password dto.Code (fun user next ctx ->
+        confirmed false dto (fun user next ctx ->
             let secret = Totp.newSecret ()
             Accounts.savePendingTotp user.Id ((totpProtector ctx user.Id).Protect secret)
             let size, path = Totp.setupUri ctx.Request.Host.Host user.Username secret |> Totp.qrPath
@@ -320,13 +332,13 @@ module AccountApi =
     })
 
     let disableTotpHandler : HttpHandler = withBody<ConfirmRequest> (fun dto ->
-        confirmed false dto.Password dto.Code (fun user next ctx ->
+        confirmed false dto (fun user next ctx ->
             Accounts.disableTotp user.Id
             record ctx user.Id "second-step-off"
             success next ctx))
 
     let recoveryCodesHandler : HttpHandler = withBody<ConfirmRequest> (fun dto ->
-        confirmed false dto.Password dto.Code (fun user next ctx ->
+        confirmed false dto (fun user next ctx ->
             record ctx user.Id "recovery-codes-renewed"
             json {| recoveryCodes=Accounts.newRecoveryCodes user.Id |} next ctx))
 
@@ -407,13 +419,13 @@ module AccountApi =
     }
 
     let clearRecordsHandler : HttpHandler = withBody<ConfirmRequest> (fun dto ->
-        confirmed true dto.Password dto.Code (fun user next ctx ->
+        confirmed true dto (fun user next ctx ->
             Storage.clearRecords user.Id
             record ctx user.Id "records-erased"
             success next ctx))
 
     let deleteAccountHandler : HttpHandler = withBody<ConfirmRequest> (fun dto ->
-        confirmed true dto.Password dto.Code (fun user next ctx -> task {
+        confirmed true dto (fun user next ctx -> task {
             Storage.deleteAccount user.Id
             do! signOut ctx
             return! success next ctx
