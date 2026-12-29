@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Finance Anomaly Detector: găsește plățile ciudate din extrasul de cont</title>
+<meta name="description" content="Importă un CSV de la bancă, iar opt verificări marchează scumpirile, plățile duble și sumele care nu ți se potrivesc. Fără acces la contul bancar.">
+<link rel="canonical" href="https://f.micutu.com/ro">
+<link rel="alternate" hreflang="en" href="https://f.micutu.com/">
+<link rel="alternate" hreflang="ro" href="https://f.micutu.com/ro">
+<link rel="alternate" hreflang="x-default" href="https://f.micutu.com/">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="ro_RO">
+<meta property="og:site_name" content="Finance Anomaly Detector">
+<meta property="og:title" content="Extrasul tău de cont, verificat rând cu rând">
+<meta property="og:description" content="Importă un CSV și vezi ce plăți nu se potrivesc: scumpiri, plăți duble, sume neobișnuite. Încearcă-l cu date de probă, fără cont.">
+<meta property="og:url" content="https://f.micutu.com/ro">
+<meta property="og:image" content="https://f.micutu.com/images/ro/share.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Un extras de cont în care o plată de 389,00 e marcată cu galben">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffe45c">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/images/icon-180.png">
+<link rel="manifest" href="/manifest.json">
+<link rel="preload" href="/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/archivo-latin-ext.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/site.css">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebApplication", "name": "Finance Anomaly Detector", "url": "https://f.micutu.com/ro", "image": "https://f.micutu.com/images/ro/share.png", "description": "Verifică extrasul de cont rând cu rând și marchează plățile care nu se potrivesc cu obiceiurile tale. Cu bugete, obiective de economisire și rapoarte.", "applicationCategory": "FinanceApplication", "operatingSystem": "Any", "browserRequirements": "Requires JavaScript", "inLanguage": "ro", "isAccessibleForFree": true, "featureList": ["Import CSV de la bancă", "Găsirea plăților neobișnuite", "Alerte pentru plăți duble și scumpiri", "Bugete și estimare pentru sfârșitul lunii", "Calendarul facturilor recurente", "Obiective de economisire", "Raport anual"]}</script>
+<script src="/js/theme.js"></script>
+<script type="module" src="/js/landing.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Sari la conținut</a>
+<header class="site-head desk"><div class="wrap">
+<a class="brand" href="/ro"><img class="logo" src="/favicon.svg" alt="" width="30" height="30"><span>Finance Anomaly Detector</span></a>
+<nav aria-label="Principal"><a class="optional" href="/ro/cum-verificam">Cum verificăm</a><a class="optional" href="/ro/confidentialitate">Confidențialitate</a><a href="/app" data-visitor>Intră în cont</a><a href="/app" data-member hidden>Deschide contul</a><a href="/" hreflang="en" lang="en" data-language="en">English</a></nav>
+</div></header>
+<main id="main">
+<div class="desk"><div class="wrap opening">
+<div class="pitch">
+<h1>Extrasul tău de cont, verificat rând cu rând</h1>
+<p>Importă un CSV sau scrie ce cheltuiești. Opt verificări compară fiecare plată cu istoricul tău și le marchează pe cele care nu se potrivesc.</p>
+<div class="actions" data-visitor><button type="button" class="button" data-demo>Deschide demo-ul</button><a class="button plain" href="/app#register">Creează un cont</a></div>
+<div class="actions" data-member hidden><a class="button" href="/app">Deschide contul</a></div>
+<p class="fine">Fără datele de la bancă și fără adresă de email. Pentru demo nu ai nevoie de cont.</p>
+</div>
+<section class="sheet" aria-labelledby="sheet-title">
+<div class="sheet-head"><h2 id="sheet-title">Schimbă ultima plată</h2><p>Extras de probă, în EUR</p></div>
+<ul class="lines">
+<li><time datetime="2026-11-24">24 nov.</time><span>Corner Market</span><span>47,20</span></li>
+<li><time datetime="2026-11-25">25 nov.</time><span>City Transit</span><span>2,40</span></li>
+<li><time datetime="2026-11-26">26 nov.</time><span>Luna Bistro</span><span>28,50</span></li>
+<li><time datetime="2026-11-28">28 nov.</time><span>Corner Market</span><span>52,80</span></li>
+</ul>
+<form id="try" novalidate>
+<div class="probe"><span class="day">29 nov.</span>
+<select name="merchant" aria-label="Comerciant"><option>Corner Market</option><option>Streamly</option><option>Luna Bistro</option><option>Nordlicht Audio</option></select>
+<span class="sum flagged"><input type="number" name="sum" min="1" max="5000" step="0.01" value="389.00" inputmode="decimal" required aria-label="Suma în EUR"></span></div>
+<div class="adjust"><input type="range" name="slider" min="1" max="800" step="1" value="389" aria-label="Suma, reglaj">
+<label class="paid">Plătită la <select name="hour"><option value="2">02:40</option><option value="9">09:40</option><option value="14">14:40</option><option value="18" selected>18:40</option><option value="20">20:40</option></select></label>
+<label class="check"><input type="checkbox" name="twice"> De două ori</label></div>
+</form>
+<div id="verdict" role="status"><ul>
+<li><span class="severity critical">Critic</span> <strong>Neobișnuit pentru categorie</strong><p>Plățile din „Alimente” sunt de obicei în jur de 49,29; aceasta e de 7,9 ori mai mare.</p></li>
+<li><span class="severity critical">Critic</span> <strong>Neobișnuit pentru comerciant</strong><p>De obicei cheltuiești cam 49,29 la Corner Market; acum e de 7,9 ori mai mult.</p></li>
+</ul></div>
+<div class="examples" role="group" aria-label="Exemple">
+<button type="button" class="chip" data-example="normal">Plată normală</button>
+<button type="button" class="chip" data-example="spike">Sumă mare</button>
+<button type="button" class="chip" data-example="hike">Scumpire</button>
+<button type="button" class="chip" data-example="twice">Plată dublă</button>
+<button type="button" class="chip" data-example="night">Noaptea</button>
+<button type="button" class="chip" data-example="first">Magazin nou</button>
+</div>
+</section>
+</div></div>
+
+<section class="band" aria-labelledby="checks-title"><div class="wrap">
+<h2 id="checks-title">Opt verificări, un singur istoric: al tău</h2>
+<p>Nu există o listă de magazine rele și nici un client mediu. O plată iese în evidență doar față de ce plătești tu de obicei.</p>
+<ul class="checks">
+<li><div class="sample"><strong>Hotel Aurora</strong><span class="flagged">640,00</span><small>Călătorii, de obicei în jur de 95,00</small></div><div><h3>Neobișnuit pentru categorie</h3><p>Suma e mult în afara celorlalte plăți din aceeași categorie.</p></div></li>
+<li><div class="sample"><strong>Corner Market</strong><span class="flagged">389,00</span><small>De obicei 49,29</small></div><div><h3>Neobișnuit pentru comerciant</h3><p>Știi magazinul, dar nu ai plătit niciodată atât acolo.</p></div></li>
+<li><div class="sample"><strong>Streamly</strong><span class="flagged">15,99</span><small>11,99 în fiecare lună până acum</small></div><div><h3>Scumpire</h3><p>Un abonament sau o factură cu preț stabil costă deodată mai mult.</p></div></li>
+<li><div class="sample"><strong>Luna Bistro</strong><span class="flagged">31,50</span><small>Aceeași sumă cu trei minute înainte</small></div><div><h3>Plată dublă</h3><p>Același comerciant a încasat aceeași sumă de două ori în câteva minute.</p></div></li>
+<li><div class="sample"><strong>QuickPay Store</strong><span class="flagged">1,00</span><small>A patra plată într-o oră</small></div><div><h3>Plăți în rafală</h3><p>Mai multe plăți într-o oră, așa cum se testează de obicei un card furat.</p></div></li>
+<li><div class="sample"><strong>Nordlicht Audio</strong><span class="flagged">749,00</span><small>Prima plată la acest comerciant</small></div><div><h3>Primă plată mare</h3><p>Un comerciant nou pentru tine ia mult mai mult decât plățile tale de zi cu zi.</p></div></li>
+<li><div class="sample"><strong>City Transit</strong><span class="flagged">2,40</span><small>Pusă la Cumpărături, de obicei Transport</small></div><div><h3>Categorie schimbată</h3><p>Un comerciant cunoscut apare în altă categorie, ceea ce ți-ar strica rapoartele.</p></div></li>
+<li><div class="sample"><strong>Luna Bistro</strong><span class="flagged">31,50</span><small>Plătită la 02:40</small></div><div><h3>Plată de noapte</h3><p>Făcută în orele în care dormi de obicei. Tu alegi orele.</p></div></li>
+</ul>
+<p class="actions"><a href="/ro/cum-verificam">Regulile exacte și limitele lor</a></p>
+</div></section>
+
+<section class="band" aria-labelledby="month-title"><div class="wrap">
+<h2 id="month-title">Vezi încotro merge luna</h2>
+<p>Sumarul compară luna aceasta cu cea trecută și estimează unde se va opri, cu tot cu facturile care urmează.</p>
+<div class="screens">
+<picture class="wide"><source srcset="/images/ro/overview-dark.webp" media="(prefers-color-scheme: dark)"><img src="/images/ro/overview.webp" width="1280" height="800" loading="lazy" alt="Sumarul: cheltuielile lunii ca o linie peste cele din luna trecută, iar dedesubt plățile marcate și facturile care urmează"></picture>
+<picture class="phone"><source srcset="/images/ro/phone-dark.webp" media="(prefers-color-scheme: dark)"><img src="/images/ro/phone.webp" width="390" height="844" loading="lazy" alt="Pagina de alerte pe telefon"></picture>
+</div>
+<dl class="features">
+<div><dt>Importuri pe care le poți anula</dt><dd>Pui un CSV de la bancă, potrivești coloanele o dată și vezi fiecare rând înainte să se salveze. Formatul se ține minte, iar un import întreg se poate anula.</dd></div>
+<div><dt>Bugete care avertizează din timp</dt><dd>Fiecare limită arată unde ajunge categoria în ritmul actual, nu doar ce s-a cheltuit deja.</dd></div>
+<div><dt>Facturile în calendarul tău</dt><dd>Chiria, abonamentele și utilitățile sunt recunoscute după ritmul lor. Datele estimate se pot exporta în orice calendar.</dd></div>
+<div><dt>Obiective cu dată</dt><dd>Pui bani deoparte pentru ceva și vezi când ajungi la sumă în ritmul tău.</dd></div>
+<div><dt>Un an pe o singură pagină</dt><dd>Fiecare zi din an într-o imagine, cu lunile, categoriile și comercianții din spatele ei.</dd></div>
+<div><dt>Rapid de completat</dt><dd>Apasă Ctrl K și scrie „12,50 Lidl”. Categoria și moneda obișnuite se completează singure.</dd></div>
+</dl>
+</div></section>
+
+<section class="band dark" aria-labelledby="private-title"><div class="wrap">
+<h2 id="private-title">Știe doar ce scrii sau imporți</h2>
+<dl class="features">
+<div><dt>Fără legătură cu banca</dt><dd>Nimeni nu îți cere parola de la bancă. Serviciul nu poate vedea sau muta bani.</dd></div>
+<div><dt>Fără email, fără urmărire</dt><dd>Ajung un nume de utilizator și o parolă. Paginile nu încarcă nimic de la alte companii și nu conțin reclame sau statistici.</dd></div>
+<div><dt>Le iei sau le ștergi oricând</dt><dd>Descarci tot într-un singur fișier sau ștergi singur contul cu datele lui.</dd></div>
+<div><dt>Autentificare în doi pași</dt><dd>Adaugi o aplicație de autentificare, vezi toate sesiunile deschise și le poți închide.</dd></div>
+<div><dt>Coduri de recuperare</dt><dd>Dacă uiți parola, intri cu un cod salvat de tine. Nimeni nu poate convinge un operator să îi dea acces.</dd></div>
+<div><dt>Limitele tale</dt><dd>Fiecare verificare poate fi făcută mai strictă, mai relaxată sau oprită, chiar și pentru un singur comerciant.</dd></div>
+</dl>
+<p class="actions"><a href="/ro/confidentialitate">Ce se păstrează și cât timp</a></p>
+</div></section>
+
+<section class="band" aria-labelledby="answers-title"><div class="wrap">
+<h2 id="answers-title">Înainte să începi</h2>
+<div class="answers">
+<details><summary>Cu ce bănci merge?</summary><p>Cu orice bancă de la care poți descărca tranzacțiile într-un fișier CSV. Tu alegi ce coloană conține data, suma și comerciantul, așa că ordinea lor nu contează. Fișierul poate avea cel mult 5 MB și 10.000 de rânduri.</p></details>
+<details><summary>De cât istoric au nevoie verificările?</summary><p>Plățile duble și cele de noapte se găsesc din prima zi. Pentru sume e nevoie de două sau trei plăți anterioare la același comerciant sau în aceeași categorie, pentru o scumpire de trei luni cu aceeași factură, iar pentru o primă plată mare de douăzeci de plăți în total.</p></details>
+<details><summary>O plată marcată înseamnă fraudă?</summary><p>Nu. Înseamnă că plata nu se potrivește cu obiceiurile tale. Tu hotărăști dacă e în regulă, iar ce ai rezolvat rămâne rezolvat. Pentru o plată pe care nu o recunoști, vorbește cu banca.</p></details>
+<details><summary>Pot folosi mai multe monede?</summary><p>Da. Fiecare monedă are totalurile, bugetele și verificările ei. Sumele nu se convertesc și nu se adună niciodată între ele.</p></details>
+<details><summary>Ce se întâmplă cu demo-ul?</summary><p>E o copie doar a ta, cu plăți de probă pe care le poți schimba liber. Se șterge după 24 de ore, dacă nu îl transformi înainte într-un cont.</p></details>
+</div>
+</div></section>
+<section class="closing" data-visitor><div class="wrap"><h2>Uită-te întâi puțin</h2><p>Demo-ul se deschide cu opt luni de plăți de probă și câteva surprize.</p><div class="actions"><button type="button" class="button" data-demo>Deschide demo-ul</button><a class="button plain" href="/app#register">Creează un cont</a></div></div></section>
+</main>
+<footer class="site-foot"><div class="wrap"><p>Finance Anomaly Detector</p><nav aria-label="Subsol"><a href="/ro/cum-verificam">Cum verificăm</a><a href="/ro/confidentialitate">Confidențialitate</a><a href="/ro/confidentialitate#contact">Contact</a><a href="/docs" hreflang="en">API (în engleză)</a><a href="/app">Intră în cont</a></nav></div></footer>
+<div id="toasts" role="status" aria-live="polite"></div>
+</body>
+</html>

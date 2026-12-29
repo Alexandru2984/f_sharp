@@ -33,29 +33,32 @@ const target = 'public/images/';
         await icon.screenshot({ path: `${target}${name}.png`, omitBackground: true });
     }
 
-    const card = await page({ viewport: { width: 1200, height: 630 }, bypassCSP: true });
-    await card.goto(base + '/');
-    await card.addStyleTag({ content: `.site-head nav, .actions, .fine, .adjust, .examples, #verdict li + li { display: none !important; }
-        .site-head { padding-top: 1.75rem; } .opening { grid-template-columns: 1.1fr 1fr; padding-block: 2.5rem 8rem; } .opening h1 { font-size: 5rem; } .opening .pitch > p { font-size: 1.5rem; } .probe select { appearance: none; border-color: transparent; padding-left: 0; }` });
-    await card.evaluate(() => { document.getElementById('sheet-title').textContent = 'Statement, November'; return document.fonts.ready; });
-    await card.screenshot({ path: target + 'share.png' });
+    for (const { locale, address, folder, title } of [{ locale: 'en-GB', address: '/', folder: '', title: 'Statement, November' }, { locale: 'ro-RO', address: '/ro', folder: 'ro/', title: 'Extras, noiembrie' }]) {
+        fs.mkdirSync(target + folder, { recursive: true });
+        const card = await page({ viewport: { width: 1200, height: 630 }, bypassCSP: true, locale });
+        await card.goto(base + address);
+        await card.addStyleTag({ content: `.site-head nav, .actions, .fine, .adjust, .examples, #verdict li + li { display: none !important; }
+            .site-head { padding-top: 1.75rem; } .opening { grid-template-columns: 1.1fr 1fr; padding-block: 2.5rem 8rem; } .opening h1 { font-size: 5rem; } .opening .pitch > p { font-size: 1.5rem; } .probe select { appearance: none; border-color: transparent; padding-left: 0; }` });
+        await card.evaluate(text => { document.getElementById('sheet-title').textContent = text; return document.fonts.ready; }, title);
+        await card.screenshot({ path: `${target}${folder}share.png` });
 
-    for (const theme of ['light', 'dark']) {
-        const suffix = theme === 'dark' ? '-dark' : '';
-        const app = await page({ viewport: { width: 1280, height: 800 }, colorScheme: theme });
-        await app.goto(base + '/app');
-        await app.locator('[data-demo]').click();
-        await app.locator('.overview .chart svg').waitFor();
-        await app.evaluate(() => { document.getElementById('demo-note').hidden = true; document.activeElement.blur(); });
-        await app.waitForTimeout(300);
-        await webp(`overview${suffix}.webp`, await app.screenshot());
-        await app.setViewportSize({ width: 390, height: 844 });
-        await app.evaluate(() => { location.hash = '#alerts'; });
-        await app.locator('.alerts .alert').first().waitFor();
-        await app.evaluate(() => document.activeElement.blur());
-        await app.waitForTimeout(300);
-        await webp(`phone${suffix}.webp`, await app.screenshot());
+        for (const theme of ['light', 'dark']) {
+            const suffix = theme === 'dark' ? '-dark' : '';
+            const app = await page({ viewport: { width: 1280, height: 800 }, colorScheme: theme, locale });
+            await app.goto(base + '/app');
+            await app.locator('[data-demo]').click();
+            await app.locator('.overview .chart svg').waitFor();
+            await app.evaluate(() => { document.getElementById('demo-note').hidden = true; document.activeElement.blur(); });
+            await app.waitForTimeout(300);
+            await webp(`${folder}overview${suffix}.webp`, await app.screenshot());
+            await app.setViewportSize({ width: 390, height: 844 });
+            await app.evaluate(() => { location.hash = '#alerts'; });
+            await app.locator('.alerts .alert').first().waitFor();
+            await app.evaluate(() => document.activeElement.blur());
+            await app.waitForTimeout(300);
+            await webp(`${folder}phone${suffix}.webp`, await app.screenshot());
+        }
     }
     await browser.close();
-    for (const file of fs.readdirSync(target)) console.log(file, Math.round(fs.statSync(target + file).size / 1024) + ' KB');
+    for (const file of fs.readdirSync(target, { recursive: true })) if (fs.statSync(target + file).isFile()) console.log(file, Math.round(fs.statSync(target + file).size / 1024) + ' KB');
 })().catch(error => { console.error(error); process.exitCode = 1; });

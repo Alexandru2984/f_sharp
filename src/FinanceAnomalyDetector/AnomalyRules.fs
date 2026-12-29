@@ -186,12 +186,13 @@ module AnomalyRules =
         else None
 
     let duplicateAnomaly (minutes: int) (expense: Expense) =
-        let window =
-            if not (hasTime expense.Date) then "on the same day"
-            elif minutes % 60 = 0 then sprintf "within %d h" (minutes / 60)
-            else sprintf "within %d minutes" minutes
-        mkAnomaly expense.Id "DUPLICATE" 85
-            (sprintf "%s charged %s twice %s." expense.Merchant (money expense.Amount) window)
+        let merchant, amount = expense.Merchant, money expense.Amount
+        // Whole sentences, so that the interface can translate them.
+        let reason =
+            if not (hasTime expense.Date) then sprintf "%s charged %s twice on the same day." merchant amount
+            elif minutes % 60 = 0 then sprintf "%s charged %s twice within %d h." merchant amount (minutes / 60)
+            else sprintf "%s charged %s twice within %d minutes." merchant amount minutes
+        mkAnomaly expense.Id "DUPLICATE" 85 reason
             "Check whether you were charged twice for the same purchase."
 
     let private mkSubHike (settings: DetectionSettings) (expense: Expense) (usualAmount: decimal) =

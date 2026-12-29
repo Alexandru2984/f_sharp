@@ -12,6 +12,7 @@ import * as reports from './reports.js';
 import * as merchant from './merchant.js';
 import * as importer from './importer.js';
 import * as settings from './settings.js';
+import { chooseLanguage, language, plural, t, translatePage } from './i18n.js';
 
 const pages = { overview, expenses, alerts, plan, recurring, reports, merchant, import: importer, settings };
 const visitorPages = { login: access.login, register: access.register, recover: access.recover };
@@ -19,8 +20,8 @@ const visitorPages = { login: access.login, register: access.register, recover: 
 const renamed = { dashboard: 'overview', insights: 'reports', subscriptions: 'recurring', budgets: 'plan', integrations: 'settings', account: 'settings' };
 
 const destinations = [
-    ['overview', 'Overview', 'overview'], ['expenses', 'Expenses', 'list'], ['alerts', 'Alerts', 'flag'], ['plan', 'Budgets and goals', 'plan'],
-    ['recurring', 'Recurring', 'loop'], ['reports', 'Reports', 'bars'], ['import', 'Import', 'import'], ['settings', 'Settings', 'settings']
+    ['overview', t`Overview`, 'overview'], ['expenses', t`Expenses`, 'list'], ['alerts', t`Alerts`, 'flag'], ['plan', t`Budgets and goals`, 'plan'],
+    ['recurring', t`Recurring`, 'loop'], ['reports', t`Reports`, 'bars'], ['import', t`Import`, 'import'], ['settings', t`Settings`, 'settings']
 ];
 
 const main = $('#main');
@@ -76,7 +77,7 @@ async function show({ keepPosition = false } = {}) {
     } catch (error) {
         if (error.name === 'AbortError' || signal.aborted || signedOut()) return;
         if (!(error instanceof ApiError)) console.error(error);
-        fill(root, html`${pageHead('This page did not load')}<p>${error instanceof ApiError ? error.message : 'Something went wrong while showing this page.'}</p>
+        fill(root, html`${pageHead(t`This page did not load`)}<p>${error instanceof ApiError ? error.message : t`Something went wrong while showing this page.`}</p>
             <div class="actions"><button type="button" class="button" data-retry>Try again</button></div>`);
         main.replaceChildren(root);
         $('[data-retry]', root).addEventListener('click', () => show());
@@ -125,7 +126,7 @@ async function loadSession() {
     if (!session.me.timeZone && zone) {
         await put('preferences', { timeZone: zone, currency: session.me.currency }).then(saved => { session.me.timeZone = saved.timeZone; }, () => {});
     }
-    fill($('#account-name'), html`${session.me.guest ? 'Demo visitor' : session.me.username}`);
+    fill($('#account-name'), html`${session.me.guest ? t`Demo visitor` : session.me.username}`);
     fill($('#demo-note'), session.me.guest ? html`<p>This is a demo with sample data. It is erased ${eraseTime(session.me.expiresAt)}.</p><a class="button small" href="#settings">Keep it with an account</a>` : html``);
     $('#demo-note').hidden = !session.me.guest;
     await loadLists();
@@ -134,14 +135,14 @@ async function loadSession() {
 
 const eraseTime = expires => {
     const hours = Math.round((new Date(expires) - Date.now()) / 36e5);
-    return hours > 1 ? `in ${hours} hours` : 'within the hour';
+    return hours > 1 ? t`in ${plural(hours, 'hour')}` : t`within the hour`;
 };
 
 // ---- search and quick actions ----
 
 function openSearch() {
     if (signedOut() || $('dialog[open]')) return;
-    const dialog = openDialog('Search or add', html`<input id="search-text" type="search" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="search-results"
+    const dialog = openDialog(t`Search or add`, html`<input id="search-text" type="search" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="search-results"
         aria-label="Search pages and merchants, or type an amount and a merchant" placeholder="Try “12.50 Lidl” or a merchant">
         <ul id="search-results" role="listbox" aria-label="Results"></ul>`);
     dialog.classList.add('search');
@@ -151,11 +152,11 @@ function openSearch() {
         const text = input.value.trim(), needle = text.toLowerCase();
         const quick = parseQuickEntry(text);
         results = [
-            quick && { icon: 'plus', name: `Add ${quick.amount} ${quick.currency} at ${quick.merchant}`, note: quick.category, run: () => expenseDialog(quick, { focus: quick.category ? 'entry-amount' : 'entry-category' }) },
+            quick && { icon: 'plus', name: t`Add ${quick.amount} ${quick.currency} at ${quick.merchant}`, note: quick.category, run: () => expenseDialog(quick, { focus: quick.category ? 'entry-amount' : 'entry-category' }) },
             ...destinations.filter(([, label]) => label.toLowerCase().includes(needle)).map(([id, label, symbol]) => ({ icon: symbol, name: label, run: () => go(id) })),
             ...(needle ? session.merchants.filter(m => m.merchant.toLowerCase().includes(needle)).slice(0, 6) : [])
-                .map(m => ({ icon: 'list', name: m.merchant, note: `${m.count} charges`, run: () => go('merchant', { name: m.merchant }) })),
-            needle && !quick && { icon: 'search', name: `Find “${text}” in expenses`, run: () => go('expenses', { search: text }) }
+                .map(m => ({ icon: 'list', name: m.merchant, note: plural(m.count, 'charge'), run: () => go('merchant', { name: m.merchant }) })),
+            needle && !quick && { icon: 'search', name: t`Find “${text}” in expenses`, run: () => go('expenses', { search: text }) }
         ].filter(Boolean);
         active = 0;
         draw();
@@ -178,7 +179,7 @@ function openSearch() {
 }
 
 function openMenu() {
-    const dialog = openDialog('Menu', html`<ul class="menu">${destinations.filter(([id]) => !['overview', 'expenses', 'alerts'].includes(id))
+    const dialog = openDialog(t`Menu`, html`<ul class="menu">${destinations.filter(([id]) => !['overview', 'expenses', 'alerts'].includes(id))
         .map(([id, label, symbol]) => html`<li><a href="#${id}" data-close>${icon(symbol)}${label}</a></li>`)}
         <li><button type="button" data-do="theme">${icon('theme')}Switch light and dark</button></li>
         <li><button type="button" data-do="sign-out">${icon('leave')}Sign out</button></li></ul>`);
@@ -208,6 +209,11 @@ document.addEventListener('click', event => {
     commands[button.dataset.do](button);
 });
 
+document.addEventListener('click', event => {
+    const wanted = event.target.closest('[data-language]')?.dataset.language;
+    if (wanted && wanted !== language) chooseLanguage(wanted);
+});
+
 document.addEventListener('keydown', event => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); openSearch(); return; }
     const typing = event.target.closest('input, select, textarea, dialog, [contenteditable]');
@@ -221,11 +227,13 @@ onSignedOut(() => { if (session.me) leave(); });
 
 // ---- start ----
 
+translatePage(document.body);
+
 try {
     await loadSession();
 } catch (error) {
     if (error.status !== 401) {
-        fill(main, html`<div class="page">${pageHead('The service cannot be reached')}<p>${error.message}</p><div class="actions"><a class="button" href="/app">Try again</a></div></div>`);
+        fill(main, html`<div class="page">${pageHead(t`The service cannot be reached`)}<p>${error.message}</p><div class="actions"><a class="button" href="/app">Try again</a></div></div>`);
         throw error;
     }
 }

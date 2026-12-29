@@ -42,8 +42,8 @@
 .probe .sum input::-webkit-inner-spin-button { appearance: none; }
 .adjust { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .25rem 1.5rem; padding-top: .5rem; }
 .adjust .paid { display: flex; align-items: center; gap: .5rem; white-space: nowrap; }
-.adjust select { width: auto; }
-@media (max-width: 33.99rem) { .adjust { grid-template-columns: 1fr auto; } .adjust input[type='range'] { grid-column: 1 / -1; } }
+.adjust select { width: auto; min-width: 5.5rem; }
+@media (max-width: 33.99rem) { .adjust { display: flex; flex-wrap: wrap; justify-content: space-between; } .adjust input[type='range'] { flex: 1 0 100%; } }
 @media (max-width: 33.99rem) { .probe { grid-template-columns: minmax(0, 1fr) 6rem; gap: .5rem; } .probe select { padding-inline: .5rem 0; } .probe .day { display: none; } }
 #verdict { min-height: 6.75rem; margin-top: .75rem; }
 #verdict[aria-busy='true'] { opacity: .6; }

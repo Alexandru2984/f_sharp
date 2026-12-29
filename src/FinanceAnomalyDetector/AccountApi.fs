@@ -372,7 +372,7 @@ module AccountApi =
             | Some user ->
                 if (Clock.tryZone dto.TimeZone).IsSome then
                     Storage.savePreferences user.Id { Storage.getPreferences user.Id with TimeZone = dto.TimeZone }
-                DemoData.load user.Id |> ignore
+                DemoData.loadIn (prefersRomanian ctx) user.Id |> ignore
                 let! _ = AnomalyEngine.tryRunAll analyticsWait ctx.RequestAborted user.Id
                 do! signIn ctx user false
                 return! success next ctx

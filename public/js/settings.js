@@ -1,9 +1,10 @@
 // The account, its protection, how charges are checked, and the data itself.
-import { $, amount, api, attempt, confirmDialog, dateTime, formProblem, fullDate, handleForm, html, openDialog, plural, post, put, remove, ruleNames, toast } from './core.js';
-import { categories, currencyOptions, dataChanged, enterApp, facts, leaveApp, pageHead, refresh, session, tabs } from './shared.js';
+import { $, amount, api, attempt, confirmDialog, dateTime, formProblem, fullDate, handleForm, html, openDialog, post, put, remove, roughly, ruleNames, toast } from './core.js';
+import { categories, currencyOptions, dataChanged, enterApp, facts, languageSwitch, leaveApp, pageHead, refresh, session, tabs } from './shared.js';
 import { showRecoveryCodes, wireReveal } from './access.js';
+import { fromServer, plural, t } from './i18n.js';
 
-const sections = [['account', 'Account'], ['security', 'Security'], ['detection', 'Checks'], ['categories', 'Categories'], ['connection', 'Connection'], ['data', 'Your data']];
+const sections = [['account', t`Account`], ['security', t`Security`], ['detection', t`Checks`], ['categories', t`Categories`], ['connection', t`Connection`], ['data', t`Your data`]];
 const tabOf = params => sections.some(([id]) => id === params.get('tab')) ? params.get('tab') : 'account';
 
 export async function load(params, signal) {
@@ -22,7 +23,7 @@ const passwordField = (id, label, name, autocomplete, hint) => html`<div class="
 
 /** Asks for the password again, and for a code when the second step is on. */
 function confirmIdentity(title, text, action, work, { danger = false } = {}) {
-    const dialog = openDialog(title, html`${text}<form>${!session.me.guest && passwordField('confirm-password', 'Your password', 'password', 'current-password')}
+    const dialog = openDialog(title, html`${text}<form>${!session.me.guest && passwordField('confirm-password', t`Your password`, 'password', 'current-password')}
         ${session.me.secondStep && html`<div class="field"><label for="confirm-code">Code from your authenticator app, or a recovery code</label><input id="confirm-code" name="code" required maxlength="24" autocomplete="one-time-code"></div>`}
         ${formProblem}<div class="actions"><button type="submit" class="button ${danger && 'danger'}">${action}</button><button type="button" class="button plain" data-close>Cancel</button></div></form>`);
     wireReveal(dialog);
@@ -38,19 +39,20 @@ function confirmIdentity(title, text, action, work, { danger = false } = {}) {
 
 const claimForm = html`<section><h2>Keep this workspace</h2><p>Choose a username and a password, and the demo becomes your own account.</p>
     <form id="claim"><div class="field"><label for="claim-name">Username</label><input id="claim-name" name="username" required minlength="3" maxlength="50" autocomplete="username" autocapitalize="none" spellcheck="false"></div>
-        ${passwordField('claim-password', 'Password', 'password', 'new-password', 'At least 12 characters. A few unrelated words work well.')}
+        ${passwordField('claim-password', t`Password`, 'password', 'new-password', t`At least 12 characters. A few unrelated words work well.`)}
         <label class="check"><input type="checkbox" name="fresh" checked> Start empty, without the sample data</label>
         ${formProblem}<div class="actions"><button type="submit" class="button">Create account</button></div></form></section>`;
 
 function account() {
     const me = session.me;
     const zones = Intl.supportedValuesOf?.('timeZone') ?? [];
-    return html`${me.guest ? claimForm : html`<section>${facts([['Signed in as', me.username]])}</section>`}
+    return html`${me.guest ? claimForm : html`<section>${facts([[t`Signed in as`, me.username]])}</section>`}
         <section><h2>Preferences</h2><form id="preferences">
             <div class="field"><label for="main-currency">Main currency</label><select id="main-currency" name="currency"><option value="">The one I use most</option>${currencyOptions(me.currency)}</select><small>Shown first on every page. Amounts are never converted.</small></div>
             <div class="field"><label for="time-zone">Time zone</label><input id="time-zone" name="timeZone" list="time-zones" value="${me.timeZone}" autocomplete="off" spellcheck="false"><datalist id="time-zones">${zones.map(z => html`<option value="${z}"></option>`)}</datalist><small>Decides when a day and a month end.</small></div>
             ${formProblem}<div class="actions"><button type="submit" class="button">Save</button></div></form></section>
-        <section><h2>Appearance</h2><div class="switch" role="group" aria-label="Theme">${[['', 'Like my device'], ['light', 'Light'], ['dark', 'Dark']].map(([value, label]) => html`<button type="button" data-theme-choice="${value}">${label}</button>`)}</div></section>`;
+        <section><h2>Language</h2>${languageSwitch}</section>
+        <section><h2>Appearance</h2><div class="switch" role="group" aria-label="Theme">${[['', t`Like my device`], ['light', t`Light`], ['dark', t`Dark`]].map(([value, label]) => html`<button type="button" data-theme-choice="${value}">${label}</button>`)}</div></section>`;
 }
 
 function readyAccount(root) {
@@ -64,7 +66,7 @@ function readyAccount(root) {
         const saved = await put('preferences', { currency: values.currency, timeZone: values.timeZone });
         Object.assign(session.me, saved);
         session.currency = '';
-        toast('Preferences saved.');
+        toast(t`Preferences saved.`);
     });
     const mark = () => root.querySelectorAll('[data-theme-choice]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.themeChoice === (document.documentElement.dataset.theme ?? ''))));
     root.addEventListener('click', event => {
@@ -80,28 +82,33 @@ function readyAccount(root) {
 // ---- security ----
 
 const eventNames = {
-    'signed-in': 'Signed in', 'sign-in-failed': 'Failed sign-in', 'account-created': 'Account created', 'password-changed': 'Password changed', 'password-recovered': 'Password reset with a recovery code',
-    'sessions-revoked': 'Signed out everywhere', 'second-step-on': 'Two-step sign-in turned on', 'second-step-off': 'Two-step sign-in turned off', 'recovery-codes-renewed': 'New recovery codes', 'records-erased': 'Records erased'
+    'signed-in': t`Signed in`, 'sign-in-failed': t`Failed sign-in`, 'account-created': t`Account created`, 'password-changed': t`Password changed`, 'password-recovered': t`Password reset with a recovery code`,
+    'sessions-revoked': t`Signed out everywhere`, 'second-step-on': t`Two-step sign-in turned on`, 'second-step-off': t`Two-step sign-in turned off`, 'recovery-codes-renewed': t`New recovery codes`, 'records-erased': t`Records erased`
+};
+
+const device = client => {
+    const [browser, system] = client.split(' on ');
+    return system ? t`${browser} on ${system}` : fromServer(client);
 };
 
 function security(data) {
     const me = session.me;
     if (me.guest) return html`<p class="quiet">The demo has no password. <a href="#settings">Create an account</a> to protect your own data with one.</p>`;
-    return html`<section><h2>Two-step sign-in</h2><p>${me.secondStep ? 'On. Signing in needs your password and a code from your authenticator app.' : 'Off. Turn it on and a stolen password alone is not enough to get in.'}</p>
-            <div class="actions"><button type="button" class="button ${me.secondStep && 'plain'}" data-act="${me.secondStep ? 'second-step-off' : 'second-step-on'}">${me.secondStep ? 'Turn off' : 'Turn on'}</button></div></section>
-        <section><h2>Recovery codes</h2><p>${me.recoveryCodesLeft ? `${plural(me.recoveryCodesLeft, 'unused code')} left.` : 'You have none.'} They are the only way back in if you forget your password.</p>
+    return html`<section><h2>Two-step sign-in</h2><p>${me.secondStep ? t`On. Signing in needs your password and a code from your authenticator app.` : t`Off. Turn it on and a stolen password alone is not enough to get in.`}</p>
+            <div class="actions"><button type="button" class="button ${me.secondStep && 'plain'}" data-act="${me.secondStep ? 'second-step-off' : 'second-step-on'}">${me.secondStep ? t`Turn off` : t`Turn on`}</button></div></section>
+        <section><h2>Recovery codes</h2><p>${me.recoveryCodesLeft ? t`${plural(me.recoveryCodesLeft, 'unused code')} left.` : t`You have none.`} They are the only way back in if you forget your password.</p>
             <div class="actions"><button type="button" class="button ${me.recoveryCodesLeft > 2 && 'plain'}" data-act="codes">Create new codes</button></div></section>
-        <section><h2>Password</h2><form id="password">${passwordField('old-password', 'Current password', 'oldPassword', 'current-password')}${passwordField('new-password', 'New password', 'newPassword', 'new-password', 'At least 12 characters. Every other device is signed out.')}
+        <section><h2>Password</h2><form id="password">${passwordField('old-password', t`Current password`, 'oldPassword', 'current-password')}${passwordField('new-password', t`New password`, 'newPassword', 'new-password', t`At least 12 characters. Every other device is signed out.`)}
             ${formProblem}<div class="actions"><button type="submit" class="button">Change password</button></div></form></section>
         <section><div class="section-head"><h2>Signed in on</h2><button type="button" class="text-button" data-act="sign-out-all">Sign out everywhere</button></div>
-            <ul class="entries">${data.sessions.map(s => html`<li class="entry"><div class="entry-main plain"><span class="entry-name"><strong>${s.client}</strong><small>${s.current ? 'This device' : `Last used ${dateTime(new Date(s.lastSeenAt))}`}, network ${s.network}</small></span></div>${!s.current && html`<button type="button" class="text-button" data-session="${s.id}">Sign out</button>`}</li>`)}</ul></section>
-        <section><h2>Recent activity</h2><ul class="entries">${data.events.map(e => html`<li class="entry"><div class="entry-main"><time datetime="${e.at}">${dateTime(new Date(e.at))}</time><span class="entry-name"><strong class="${e.kind === 'sign-in-failed' ? 'bad' : ''}">${eventNames[e.kind] ?? e.kind}${e.times > 1 && ` (${e.times} times)`}</strong><small>${e.client}, network ${e.network}</small></span></div></li>`)}</ul></section>`;
+            <ul class="entries">${data.sessions.map(s => html`<li class="entry"><div class="entry-main plain"><span class="entry-name"><strong>${device(s.client)}</strong><small>${s.current ? t`This device` : t`Last used ${dateTime(new Date(s.lastSeenAt))}`}, network ${s.network}</small></span></div>${!s.current && html`<button type="button" class="text-button" data-session="${s.id}">Sign out</button>`}</li>`)}</ul></section>
+        <section><h2>Recent activity</h2><ul class="entries">${data.events.map(e => html`<li class="entry"><div class="entry-main"><time datetime="${e.at}">${dateTime(new Date(e.at))}</time><span class="entry-name"><strong class="${e.kind === 'sign-in-failed' ? 'bad' : ''}">${eventNames[e.kind] ?? e.kind}${e.times > 1 && t` (${plural(e.times, 'time')})`}</strong><small>${device(e.client)}, network ${e.network}</small></span></div></li>`)}</ul></section>`;
 }
 
 function setUpSecondStep() {
-    confirmIdentity('Turn on two-step sign-in', html`<p>You need an authenticator app, such as Aegis, 2FAS, Google Authenticator or your password manager.</p>`, 'Continue', async identity => {
+    confirmIdentity(t`Turn on two-step sign-in`, html`<p>You need an authenticator app, such as Aegis, 2FAS, Google Authenticator or your password manager.</p>`, t`Continue`, async identity => {
         const { secret, qrSize, qrPath } = await post('account/second-step/start', identity);
-        const dialog = openDialog('Scan this code', html`<svg class="qr" viewBox="0 0 ${qrSize} ${qrSize}" role="img" aria-label="QR code for your authenticator app"><rect width="100%" height="100%" fill="#fff"></rect><path d="${qrPath}" fill="#000"></path></svg>
+        const dialog = openDialog(t`Scan this code`, html`<svg class="qr" viewBox="0 0 ${qrSize} ${qrSize}" role="img" aria-label="QR code for your authenticator app"><rect width="100%" height="100%" fill="#fff"></rect><path d="${qrPath}" fill="#000"></path></svg>
             <p>Cannot scan? Enter this key by hand: <code class="secret">${secret.match(/.{1,4}/g).join(' ')}</code></p>
             <form><div class="field"><label for="first-code">Code shown in the app</label><input id="first-code" name="code" required inputmode="numeric" maxlength="8" autocomplete="one-time-code"></div>
                 ${formProblem}<div class="actions"><button type="submit" class="button">Turn on</button><button type="button" class="button plain" data-close>Cancel</button></div></form>`);
@@ -109,7 +116,7 @@ function setUpSecondStep() {
         handleForm($('form', dialog), async ({ code }) => {
             const { recoveryCodes } = await post('account/second-step/enable', { code });
             dialog.close();
-            toast('Two-step sign-in is on.');
+            toast(t`Two-step sign-in is on.`);
             showRecoveryCodes(recoveryCodes, refresh);
         });
     });
@@ -120,33 +127,33 @@ function readySecurity(root) {
     handleForm($('#password', root), async (values, form) => {
         await post('account/change-password', values);
         form.reset();
-        toast('Password changed. Other devices were signed out.');
+        toast(t`Password changed. Other devices were signed out.`);
         await refresh();
     });
     const acts = {
         'second-step-on': setUpSecondStep,
-        'second-step-off': () => confirmIdentity('Turn off two-step sign-in?', html`<p>Your password alone will be enough to sign in.</p>`, 'Turn off', async identity => { await post('account/second-step/disable', identity); toast('Two-step sign-in is off.'); await refresh(); }, { danger: true }),
-        codes: () => confirmIdentity('Create new recovery codes', html`<p>The codes you saved before stop working.</p>`, 'Create codes', async identity => { const { recoveryCodes } = await post('account/recovery-codes', identity); showRecoveryCodes(recoveryCodes, refresh); }),
-        'sign-out-all': async () => { if (await confirmDialog('Sign out everywhere?', 'Every device is signed out, including this one.', 'Sign out everywhere')) attempt(null, async () => { await post('account/revoke-sessions'); leaveApp(); }); }
+        'second-step-off': () => confirmIdentity(t`Turn off two-step sign-in?`, html`<p>Your password alone will be enough to sign in.</p>`, t`Turn off`, async identity => { await post('account/second-step/disable', identity); toast(t`Two-step sign-in is off.`); await refresh(); }, { danger: true }),
+        codes: () => confirmIdentity(t`Create new recovery codes`, html`<p>The codes you saved before stop working.</p>`, t`Create codes`, async identity => { const { recoveryCodes } = await post('account/recovery-codes', identity); showRecoveryCodes(recoveryCodes, refresh); }),
+        'sign-out-all': async () => { if (await confirmDialog(t`Sign out everywhere?`, t`Every device is signed out, including this one.`, t`Sign out everywhere`)) attempt(null, async () => { await post('account/revoke-sessions'); leaveApp(); }); }
     };
     root.addEventListener('click', event => {
         const button = event.target.closest('button');
         if (button?.dataset.act) acts[button.dataset.act]();
-        if (button?.dataset.session) attempt(button, async () => { await remove(`account/sessions/${button.dataset.session}`); toast('That device is signed out.'); await refresh(); });
+        if (button?.dataset.session) attempt(button, async () => { await remove(`account/sessions/${button.dataset.session}`); toast(t`That device is signed out.`); await refresh(); });
     });
 }
 
 // ---- checks ----
 
 const controls = [
-    ['CAT_OUTLIER', 'outlierDeviations', 'Flags a charge far above the others in its category.', [2, 6, .5], v => `more than ${v} standard deviations above the average`],
-    ['MERCHANT_SPIKE', 'merchantMultiple', 'Flags a charge far above what you usually pay at the same merchant.', [1.5, 10, .5], v => `more than ${v} times the usual amount`],
-    ['SUB_HIKE', 'hikePercent', 'Flags a recurring payment that got more expensive.', [5, 100, 5], v => `more than ${v}% above its usual price`],
-    ['DUPLICATE', 'duplicateMinutes', 'Flags the same amount charged twice by the same merchant.', [5, 120, 5], v => `within ${v} minutes`],
-    ['BURST', 'burstCount', 'Flags many charges at one merchant in an hour, as when a stolen card is tested.', [3, 10, 1], v => `${v} or more within an hour`],
-    ['NEW_MERCHANT', 'newMerchantMultiple', 'Flags a large first charge at a merchant you have never used.', [2, 20, 1], v => `more than ${v} times your typical charge`],
-    ['NIGHT', null, 'Flags charges made while you usually sleep. Rows without a time are left alone.'],
-    ['CAT_CHANGE', null, 'Flags a merchant that suddenly appears in a different category.']
+    ['CAT_OUTLIER', 'outlierDeviations', t`Flags a charge far above the others in its category.`, [2, 6, .5], v => t`more than ${roughly(v)} standard deviations above the average`],
+    ['MERCHANT_SPIKE', 'merchantMultiple', t`Flags a charge far above what you usually pay at the same merchant.`, [1.5, 10, .5], v => t`more than ${roughly(v)} times the usual amount`],
+    ['SUB_HIKE', 'hikePercent', t`Flags a recurring payment that got more expensive.`, [5, 100, 5], v => t`more than ${v}% above its usual price`],
+    ['DUPLICATE', 'duplicateMinutes', t`Flags the same amount charged twice by the same merchant.`, [5, 120, 5], v => t`within ${plural(Number(v), 'minute')}`],
+    ['BURST', 'burstCount', t`Flags many charges at one merchant in an hour, as when a stolen card is tested.`, [3, 10, 1], v => t`${v} or more within an hour`],
+    ['NEW_MERCHANT', 'newMerchantMultiple', t`Flags a large first charge at a merchant you have never used.`, [2, 20, 1], v => t`more than ${v} times your typical charge`],
+    ['NIGHT', null, t`Flags charges made while you usually sleep. Rows without a time are left alone.`],
+    ['CAT_CHANGE', null, t`Flags a merchant that suddenly appears in a different category.`]
 ];
 const hours = selected => Array.from({ length: 24 }, (_, h) => html`<option value="${h}" ${h === selected && html`selected`}>${String(h).padStart(2, '0')}:00</option>`);
 
@@ -175,8 +182,8 @@ function readyDetection(root, data) {
         request = new AbortController();
         const result = await api('detection/preview', { method: 'POST', body: read(), signal: request.signal });
         const counts = Object.fromEntries(result.rules.map(r => [r.ruleCode, r.count]));
-        form.querySelectorAll('[data-count]').forEach(o => { o.textContent = form.elements[o.dataset.count].checked ? plural(counts[o.dataset.count] ?? 0, 'charge') : 'off'; });
-        $('#check-total', form).textContent = `Flags ${plural(result.total, 'expense')}`;
+        form.querySelectorAll('[data-count]').forEach(o => { o.textContent = form.elements[o.dataset.count].checked ? plural(counts[o.dataset.count] ?? 0, 'charge') : t`off`; });
+        $('#check-total', form).textContent = t`Flags ${plural(result.total, 'expense')}`;
     };
     const update = () => {
         for (const [, key, , , phrase] of controls) if (key) $(`[data-phrase="${key}"]`, form).textContent = phrase(form.elements[key].value);
@@ -192,19 +199,19 @@ function readyDetection(root, data) {
     });
     handleForm(form, async () => {
         await put('detection', read());
-        toast('Saved. Your history was checked again.');
+        toast(t`Saved. Your history was checked again.`);
         await dataChanged();
     });
     root.addEventListener('click', event => {
         const button = event.target.closest('[data-unmute]');
-        if (button) attempt(button, async () => { await remove(`detection/mutes/${button.dataset.unmute}`); toast('That check is on again.'); await refresh(); });
+        if (button) attempt(button, async () => { await remove(`detection/mutes/${button.dataset.unmute}`); toast(t`That check is on again.`); await refresh(); });
     });
     attempt(null, preview);
 }
 
 // ---- categories ----
 
-const kinds = { contains: 'contains', starts: 'starts with', exact: 'is exactly' };
+const kinds = { contains: t`contains`, starts: t`starts with`, exact: t`is exactly` };
 
 function categoryPage(rules) {
     return html`<section><h2>Rules</h2><p>Imported charges get their category from the first rule that fits. The more specific rule wins.</p>
@@ -222,49 +229,49 @@ function categoryPage(rules) {
 function readyCategories(root) {
     handleForm($('#rule', root), async values => {
         const { rule, matching } = await post('rules', values);
-        toast(matching ? `Rule added. It fits ${plural(matching, 'past charge')}.` : 'Rule added.', matching ? { action: 'Apply now', run: () => attempt(null, () => apply(rule.id)) } : {});
+        toast(matching ? t`Rule added. It fits ${plural(matching, 'past charge')}.` : t`Rule added.`, matching ? { action: t`Apply now`, run: () => attempt(null, () => apply(rule.id)) } : {});
         await refresh();
     });
     const apply = async id => {
         const { changed } = await post(`rules/${id}/apply`);
-        toast(changed ? `${plural(changed, 'charge')} changed.` : 'Every matching charge already has this category.');
+        toast(changed ? t`${plural(changed, 'charge')} changed.` : t`Every matching charge already has this category.`);
         await dataChanged();
     };
     const rename = $('#rename', root);
     if (rename) handleForm(rename, async values => {
         const { changed } = await post('categories/rename', values);
-        toast(`${plural(changed, 'expense')} now in ${values.to}.`);
+        toast(t`${plural(changed, 'expense')} now in ${values.to}.`);
         await dataChanged();
     });
     root.addEventListener('click', event => {
         const button = event.target.closest('button');
         if (button?.dataset.apply) attempt(button, () => apply(button.dataset.apply));
-        if (button?.dataset.remove) attempt(button, async () => { await remove(`rules/${button.dataset.remove}`); toast('Rule deleted.'); await refresh(); });
+        if (button?.dataset.remove) attempt(button, async () => { await remove(`rules/${button.dataset.remove}`); toast(t`Rule deleted.`); await refresh(); });
     });
 }
 
 // ---- connection ----
 
-const states = { ok: 'Up to date', 'token-expired': 'The token has expired', 'token-rejected': 'The token was refused', 'upstream-unavailable': 'The other service did not answer', 'invalid-snapshot': 'The other service sent unreadable data' };
+const states = { ok: t`Up to date`, 'token-expired': t`The token has expired`, 'token-rejected': t`The token was refused`, 'upstream-unavailable': t`The other service did not answer`, 'invalid-snapshot': t`The other service sent unreadable data` };
 
 function connectionPage({ connection: c, summary }) {
     const source = html`<a href="https://expenses.micutu.com/" target="_blank" rel="noopener noreferrer">C# Expense Tracker</a>`;
     return html`<section><h2>C# Expense Tracker</h2><p>Reads your planned subscriptions from ${source}, so that they count towards the month-end estimate. Nothing is written there and no expense is created here.</p>
-            ${c.connected && html`${facts([['Status', states[c.state] ?? 'Needs a refresh'], ['Subscriptions', c.subscriptionCount], ['Last updated', c.lastSyncedAt ? dateTime(new Date(c.lastSyncedAt)) : 'never'], ['Token valid until', c.tokenExpiresAt ? fullDate(new Date(c.tokenExpiresAt)) : 'unknown'], ['Per month', `${amount(summary.monthlyEquivalent)} ${summary.currency}`]])}
-                ${summary.alerts.length > 0 && html`<ul class="notices">${summary.alerts.slice(0, 50).map(a => html`<li>${a.message}${a.kind === 'price-increase' && html` <button type="button" class="text-button" data-price="${a.sourceId}">Got it</button>`}</li>`)}</ul>`}
+            ${c.connected && html`${facts([[t`Status`, states[c.state] ?? t`Needs a refresh`], [t`Subscriptions`, c.subscriptionCount], [t`Last updated`, c.lastSyncedAt ? dateTime(new Date(c.lastSyncedAt)) : t`never`], [t`Token valid until`, c.tokenExpiresAt ? fullDate(new Date(c.tokenExpiresAt)) : t`unknown`], [t`Per month`, `${amount(summary.monthlyEquivalent)} ${summary.currency}`]])}
+                ${summary.alerts.length > 0 && html`<ul class="notices">${summary.alerts.slice(0, 50).map(a => html`<li>${fromServer(a.message)}${a.kind === 'price-increase' && html` <button type="button" class="text-button" data-price="${a.sourceId}">Got it</button>`}</li>`)}</ul>`}
                 <div class="actions"><button type="button" class="button" data-sync ${!c.available && html`disabled`}>Update now</button><button type="button" class="button plain danger-text" data-disconnect>Disconnect</button></div>`}</section>
-        ${c.available ? html`<section><h2>${c.connected ? 'Replace the token' : 'Connect'}</h2><ol class="plain-list"><li>Open ${source}, sign in and go to the account settings.</li><li>Under “Conectează Finance”, create a read-only token.</li><li>Paste it here. It is stored encrypted and never shown again.</li></ol>
-            <form id="connect"><div class="field"><label for="token">Token</label><input id="token" name="token" type="password" autocomplete="off" spellcheck="false" required pattern="fin_[A-Za-z0-9_\\-]{43}" title="It starts with fin_ and has 47 characters" placeholder="fin_…"></div>${formProblem}<div class="actions"><button type="submit" class="button">${c.connected ? 'Replace token' : 'Connect'}</button></div></form></section>`
+        ${c.available ? html`<section><h2>${c.connected ? t`Replace the token` : t`Connect`}</h2><ol class="plain-list"><li>Open ${source}, sign in and go to the account settings.</li><li>Under “Conectează Finance”, create a read-only token.</li><li>Paste it here. It is stored encrypted and never shown again.</li></ol>
+            <form id="connect"><div class="field"><label for="token">Token</label><input id="token" name="token" type="password" autocomplete="off" spellcheck="false" required pattern="fin_[A-Za-z0-9_\\-]{43}" title="It starts with fin_ and has 47 characters" placeholder="fin_…"></div>${formProblem}<div class="actions"><button type="submit" class="button">${c.connected ? t`Replace token` : t`Connect`}</button></div></form></section>`
             : html`<p class="quiet">This connection is not enabled on this server.</p>`}`;
 }
 
 function readyConnection(root) {
     const form = $('#connect', root);
-    if (form) handleForm(form, async ({ token }) => { await post('integrations/csharp/connect', { token: token.trim() }); toast('Connected.'); await refresh(); });
-    $('[data-sync]', root)?.addEventListener('click', event => attempt(event.currentTarget, async () => { await post('integrations/csharp/sync'); toast('Subscriptions updated.'); await refresh(); }));
+    if (form) handleForm(form, async ({ token }) => { await post('integrations/csharp/connect', { token: token.trim() }); toast(t`Connected.`); await refresh(); });
+    $('[data-sync]', root)?.addEventListener('click', event => attempt(event.currentTarget, async () => { await post('integrations/csharp/sync'); toast(t`Subscriptions updated.`); await refresh(); }));
     $('[data-disconnect]', root)?.addEventListener('click', async () => {
-        if (!await confirmDialog('Disconnect?', 'The copied subscriptions are removed from this account. Revoke the token in C# Expense Tracker as well.', 'Disconnect')) return;
-        attempt(null, async () => { await remove('integrations/csharp'); toast('Disconnected.'); await refresh(); });
+        if (!await confirmDialog(t`Disconnect?`, t`The copied subscriptions are removed from this account. Revoke the token in C# Expense Tracker as well.`, t`Disconnect`)) return;
+        attempt(null, async () => { await remove('integrations/csharp'); toast(t`Disconnected.`); await refresh(); });
     });
     root.addEventListener('click', event => {
         const button = event.target.closest('[data-price]');
@@ -279,11 +286,11 @@ const dataPage = () => html`<section><h2>Take it with you</h2><p>Everything this
     <section><h2>Close the account</h2><p>Removes the account and everything in it from the live database at once. Read about backups in the <a href="/privacy">privacy notes</a>.</p><div class="actions"><button type="button" class="button danger" data-delete>Delete account</button></div></section>`;
 
 function readyData(root) {
-    $('[data-clear]', root).addEventListener('click', () => confirmIdentity('Erase all records?', html`<p>This cannot be undone. Download your data first if you may need it.</p>`, 'Erase records', async identity => {
-        await post('account/clear', identity); toast('All records erased.'); await dataChanged();
+    $('[data-clear]', root).addEventListener('click', () => confirmIdentity(t`Erase all records?`, html`<p>This cannot be undone. Download your data first if you may need it.</p>`, t`Erase records`, async identity => {
+        await post('account/clear', identity); toast(t`All records erased.`); await dataChanged();
     }, { danger: true }));
-    $('[data-delete]', root).addEventListener('click', () => confirmIdentity('Delete this account?', html`<p>This cannot be undone. Download your data first if you may need it.</p>`, 'Delete account', async identity => {
-        await post('account/delete', identity); leaveApp('register'); toast('The account is gone.');
+    $('[data-delete]', root).addEventListener('click', () => confirmIdentity(t`Delete this account?`, html`<p>This cannot be undone. Download your data first if you may need it.</p>`, t`Delete account`, async identity => {
+        await post('account/delete', identity); leaveApp('register'); toast(t`The account is gone.`);
     }, { danger: true }));
 }
 
@@ -292,7 +299,7 @@ function readyData(root) {
 const views = { account, security, detection, categories: categoryPage, connection: connectionPage, data: dataPage };
 const wiring = { account: readyAccount, security: readySecurity, detection: readyDetection, categories: readyCategories, connection: readyConnection, data: readyData };
 
-export const view = (data, params) => html`${pageHead('Settings')}${tabs('settings', tabOf(params), sections)}${views[tabOf(params)](data)}`;
+export const view = (data, params) => html`${pageHead(t`Settings`)}${tabs('settings', tabOf(params), sections)}${views[tabOf(params)](data)}`;
 
 export function ready(root, data, params) {
     wireReveal(root);

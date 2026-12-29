@@ -175,7 +175,7 @@ module Program =
     let loadDemoDataHandler : HttpHandler =
         fun next ctx -> task {
             let userId = getUserId ctx
-            match DemoData.load userId with
+            match DemoData.loadIn (Http.prefersRomanian ctx) userId with
             | None -> return! (setStatusCode 409 >=> json {| error = "Demo data can only be loaded into an empty account" |}) next ctx
             | Some inserted ->
                 match! AnomalyEngine.tryRunAll analyticsWait ctx.RequestAborted userId with
@@ -526,6 +526,7 @@ module Program =
 
     let private pages =
         Map [ "/", "/index.html"; "/app", "/app.html"; "/docs", "/docs.html"; "/how-it-works", "/how-it-works.html"; "/privacy", "/privacy.html"
+              "/ro", "/ro/index.html"; "/ro/cum-verificam", "/ro/how-it-works.html"; "/ro/confidentialitate", "/ro/privacy.html"
               "/.well-known/security.txt", "/security.txt" ]
 
     /// Reads an environment variable with a fallback default.
@@ -722,8 +723,12 @@ module Program =
         contentTypes.Mappings[".yml"] <- "application/yaml"
         staticFileOptions.ContentTypeProvider <- contentTypes
         staticFileOptions.OnPrepareResponse <- fun context ->
-            let font = context.File.Name.EndsWith(".woff2", StringComparison.Ordinal)
-            context.Context.Response.Headers.CacheControl <- if font then "public, max-age=31536000, immutable" else "no-cache"
+            // Without no-transform, Cloudflare adds an analytics script to pages, which the policy above then blocks.
+            context.Context.Response.Headers.CacheControl <-
+                match IO.Path.GetExtension context.File.Name with
+                | ".woff2" -> "public, max-age=31536000, immutable"
+                | ".html" -> "no-cache, no-transform"
+                | _ -> "no-cache"
         app.UseStaticFiles(staticFileOptions) |> ignore
 
         app.UseGiraffe(webApp)

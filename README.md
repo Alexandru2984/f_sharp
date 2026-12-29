@@ -53,7 +53,7 @@ The rules are explained for users at [`/how-it-works`](public/how-it-works.html)
 
 ### Interface
 
-Works from 320 px up, in light and dark, with a keyboard (`N` adds an expense, `/` or `Ctrl K` searches, and
+In English and Romanian: the browser decides at first, and the choice in Settings or on the sign-in page stays. Works from 320 px up, in light and dark, with a keyboard (`N` adds an expense, `/` or `Ctrl K` searches, and
 `12.50 lidl` in the search box is an expense) and with a screen reader. WCAG 2.2 AA rules are checked automatically
 on every page and in both themes.
 
@@ -78,7 +78,9 @@ Rules, reports, parsing and forecasts are pure functions over lists, so most tes
 Data access is synchronous on purpose: SQLite runs on the calling thread either way. Work that holds a whole
 history in memory goes through `HistoryGate`, which admits two accounts at a time.
 
-In the browser, all markup is made by the escaping `html` template in `public/js/core.js`. The Content Security Policy
+In the browser, all markup is made by the escaping `html` template in `public/js/core.js`. It also puts the fixed text of a
+template into the chosen language; text outside of markup is written as ``t`...` ``. English is the key, `public/js/ro.js` holds
+the Romanian, and `npm run check` fails when a text of the interface or an answer of the server has no translation. The Content Security Policy
 allows only scripts and styles from this host, nothing inline, and Trusted Types refuse any other way of creating markup.
 
 ## Running

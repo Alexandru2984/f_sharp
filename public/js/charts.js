@@ -1,8 +1,9 @@
 // Small SVG charts. Each one is drawn at its real width, answers to pointer and
 // keyboard, and has its numbers in a table next to it.
-import { $, amount, fill, html, isoDate, longDate, moneyText, rounded, shortMonth } from './core.js';
+import { $, amount, fill, html, isoDate, longDate, moneyText, roughly, rounded, shortMonth } from './core.js';
+import { capital, plural, t } from './i18n.js';
 
-const tick = value => value >= 1e6 ? `${+(value / 1e6).toFixed(1)}M` : value >= 1e4 ? `${+(value / 1e3).toFixed(1)}k` : rounded(value);
+const tick = value => value >= 1e6 ? `${roughly(value / 1e6)}M` : value >= 1e4 ? `${roughly(value / 1e3)}k` : rounded(value);
 
 /** A round axis maximum with two to five steps. */
 function scale(max) {
@@ -82,7 +83,7 @@ export function monthChart(host, { daily, previous, day, days, projected, curren
         const y = value => bottom - (bottom - top) * value / max;
         const path = values => values.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join('');
         const shown = [0, 7, 14, 21, days - 1];
-        fill(host, frame(width, height, `Spending through day ${day}: ${moneyText(spent, currency)}. Expected by the end of the month: ${moneyText(projected, currency)}.`, html`
+        fill(host, frame(width, height, t`Spending through day ${day}: ${moneyText(spent, currency)}. Expected by the end of the month: ${moneyText(projected, currency)}.`, html`
             ${grid(steps, y, left, right)}
             ${shown.map(i => html`<text class="tick" x="${x(i)}" y="${height - 6}" text-anchor="${i === days - 1 ? 'end' : 'middle'}">${i + 1}</text>`)}
             <line class="cursor" y1="${top}" y2="${bottom}" visibility="hidden"></line>
@@ -150,7 +151,7 @@ export function flowChart(host, { months, currency }) {
         const x = index => left + slot * index + (slot - bar) / 2;
         const y = value => zero - value * unit;
         const every = Math.ceil(40 / slot);
-        fill(host, frame(width, height, 'Income and spending per month', html`
+        fill(host, frame(width, height, t`Income and spending per month`, html`
             ${steps.filter(s => s > 0).map(s => [s, -s].map(v => html`<line class="grid" x1="${left}" x2="${right}" y1="${y(v)}" y2="${y(v)}"></line>
                 <text class="tick" x="${left - 8}" y="${y(v) + 4}" text-anchor="end">${tick(s)}</text>`))}
             ${months.map((m, i) => html`<path class="bar income" d="${column(x(i), y(m.income), bar, zero - y(m.income) - 1)}"></path>
@@ -175,13 +176,13 @@ export function yearCalendar(host, { year, days, currency, first, last, onSelect
         const start = new Date(year, m, 1);
         const lead = (start.getDay() + 6) % 7;
         const length = new Date(year, m + 1, 0).getDate();
-        return html`<div class="month"><h3>${shortMonth(isoDate(start))}</h3><div class="days">
+        return html`<div class="month"><h3>${capital(shortMonth(isoDate(start)))}</h3><div class="days">
             ${Array.from({ length }, (_, d) => {
                 const date = isoDate(new Date(year, m, d + 1));
                 const day = totals.get(date);
                 const start = d === 0 ? `from-${lead + 1}` : '';
                 return day
-                    ? html`<button type="button" class="day level-${level(day.total)} ${start}" data-day="${date}" aria-label="${longDate(date)}: ${moneyText(day.total, currency)}, ${day.count} charges"></button>`
+                    ? html`<button type="button" class="day level-${level(day.total)} ${start}" data-day="${date}" aria-label="${longDate(date)}: ${moneyText(day.total, currency)}, ${plural(day.count, 'charge')}"></button>`
                     : html`<span class="day ${date < first || date > last ? 'outside' : ''} ${start}"></span>`;
             })}</div></div>`;
     })}</div>
@@ -192,7 +193,7 @@ export function yearCalendar(host, { year, days, currency, first, last, onSelect
         tip.hidden = !button;
         if (!button) return;
         const day = totals.get(button.dataset.day);
-        fill(tip, html`<strong>${longDate(day.date)}</strong><span>${moneyText(day.total, currency)}</span><span>${day.count} ${day.count === 1 ? 'charge' : 'charges'}</span>`);
+        fill(tip, html`<strong>${capital(longDate(day.date))}</strong><span>${moneyText(day.total, currency)}</span><span>${plural(day.count, 'charge')}</span>`);
         const box = host.getBoundingClientRect(), at = button.getBoundingClientRect(), half = tip.offsetWidth / 2;
         tip.style.left = `${Math.min(Math.max(at.left - box.left + at.width / 2, half), host.clientWidth - half)}px`;
         tip.style.top = `${at.top - box.top - tip.offsetHeight - 8}px`;

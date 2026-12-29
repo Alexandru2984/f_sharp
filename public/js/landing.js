@@ -1,6 +1,7 @@
 // The presentation page: a statement to try the checks on, and the way into the demo.
 import { $, amount, attempt, fill, html, post, ruleNames } from './core.js';
 import { severity } from './shared.js';
+import { fromServer, t } from './i18n.js';
 
 // Bookmarks from when the application lived on this address.
 if (/^#(dashboard|expenses|insights|subscriptions|budgets|import|reports|account|integrations|login|register)\b/.test(location.hash)) location.replace('/app' + location.hash);
@@ -27,10 +28,14 @@ const examples = {
 };
 let timer, latest = 0;
 
+// The statement is invented, so its categories may be translated too.
+const categories = { Groceries: t`Groceries`, 'Eating out': t`Eating out`, Subscriptions: t`Subscriptions`, Shopping: t`Shopping` };
+const reason = finding => fromServer(finding.reason.replace(/'([^']+)'/g, (all, name) => `'${categories[name] ?? name}'`));
+
 function show(findings) {
     $('.sum', form).classList.toggle('flagged', findings.length > 0);
     fill(verdict, findings.length
-        ? html`<ul>${findings.slice(0, 2).map(f => html`<li>${severity(f.severity)} <strong>${ruleNames[f.ruleCode]}</strong><p>${f.reason}</p></li>`)}</ul>`
+        ? html`<ul>${findings.slice(0, 2).map(f => html`<li>${severity(f.severity)} <strong>${ruleNames[f.ruleCode]}</strong><p>${reason(f)}</p></li>`)}</ul>`
         : html`<p><strong>Nothing odd.</strong> ${amount(sum.valueAsNumber)} at ${merchant.value} fits the rest of this statement.</p>`);
 }
 

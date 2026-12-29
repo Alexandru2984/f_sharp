@@ -1,7 +1,34 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://f.micutu.com/</loc></url>
-  <url><loc>https://f.micutu.com/how-it-works</loc></url>
-  <url><loc>https://f.micutu.com/privacy</loc></url>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url><loc>https://f.micutu.com/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://f.micutu.com/"/>
+    <xhtml:link rel="alternate" hreflang="ro" href="https://f.micutu.com/ro"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://f.micutu.com/"/>
+  </url>
+  <url><loc>https://f.micutu.com/ro</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://f.micutu.com/"/>
+    <xhtml:link rel="alternate" hreflang="ro" href="https://f.micutu.com/ro"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://f.micutu.com/"/>
+  </url>
+  <url><loc>https://f.micutu.com/how-it-works</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://f.micutu.com/how-it-works"/>
+    <xhtml:link rel="alternate" hreflang="ro" href="https://f.micutu.com/ro/cum-verificam"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://f.micutu.com/how-it-works"/>
+  </url>
+  <url><loc>https://f.micutu.com/ro/cum-verificam</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://f.micutu.com/how-it-works"/>
+    <xhtml:link rel="alternate" hreflang="ro" href="https://f.micutu.com/ro/cum-verificam"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://f.micutu.com/how-it-works"/>
+  </url>
+  <url><loc>https://f.micutu.com/privacy</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://f.micutu.com/privacy"/>
+    <xhtml:link rel="alternate" hreflang="ro" href="https://f.micutu.com/ro/confidentialitate"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://f.micutu.com/privacy"/>
+  </url>
+  <url><loc>https://f.micutu.com/ro/confidentialitate</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://f.micutu.com/privacy"/>
+    <xhtml:link rel="alternate" hreflang="ro" href="https://f.micutu.com/ro/confidentialitate"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://f.micutu.com/privacy"/>
+  </url>
   <url><loc>https://f.micutu.com/docs</loc></url>
 </urlset>
