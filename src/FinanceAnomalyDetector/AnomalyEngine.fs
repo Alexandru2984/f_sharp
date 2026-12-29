@@ -49,8 +49,6 @@ module AnomalyEngine =
         let subscriptionHikes = byMerchant |> Map.toList |> List.collect (snd >> detectSubscriptionHikes)
         perExpense @ subscriptionHikes
 
-    let private userGates = ConcurrentDictionary<int, obj>()
-
     /// Re-evaluates every rule for the user's full history. Findings the user
     /// already resolved stay resolved: a fresh anomaly matching a resolved
     /// (ExpenseId, RuleCode) pair - or a pre-RuleCode 'LEGACY' resolution for
@@ -67,11 +65,9 @@ module AnomalyEngine =
         Storage.replaceUnresolvedAnomalies userId fresh
         fresh.Length
 
-    let runAll userId =
-        lock (userGates.GetOrAdd(userId, fun _ -> obj())) (fun () ->
-            Storage.historyGate.Wait()
-            try runUnlocked userId
-            finally Storage.historyGate.Release() |> ignore)
+    /// The number of open findings, or None when the service is too busy.
+    let tryRunAll (wait: System.TimeSpan) ct userId =
+        HistoryGate.tryRun userId wait ct (fun () -> Task.FromResult(runUnlocked userId))
 
     // ---- background execution ----
 
@@ -102,9 +98,13 @@ module AnomalyEngine =
     let triggerBackgroundRun (log: exn -> unit) userId =
         let state = runStates.GetOrAdd(userId, fun _ -> RunState())
         if state.TryAcquire() then
-            Task.Run(fun () ->
+            Task.Run<unit>(fun () -> task {
                 let mutable again = true
                 while again do
-                    (try runAll userId |> ignore with ex -> log ex)
-                    again <- state.ShouldContinue())
+                    try
+                        let! finished = tryRunAll (System.TimeSpan.FromMinutes 5.0) CancellationToken.None userId
+                        if finished.IsNone then log (System.TimeoutException "Detection waited too long for a place")
+                    with ex -> log ex
+                    again <- state.ShouldContinue()
+            })
             |> ignore

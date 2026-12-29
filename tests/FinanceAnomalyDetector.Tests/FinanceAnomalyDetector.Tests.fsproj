@@ -8,6 +8,7 @@
   <ItemGroup>
     <Compile Include="TestHelpers.fs" />
     <Compile Include="SecurityTests.fs" />
+    <Compile Include="HistoryGateTests.fs" />
     <Compile Include="ValidationTests.fs" />
     <Compile Include="RecurringTests.fs" />
     <Compile Include="AnomalyRulesTests.fs" />

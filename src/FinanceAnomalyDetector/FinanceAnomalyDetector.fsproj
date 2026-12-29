@@ -12,6 +12,7 @@
     <Compile Include="Security.fs" />
     <Compile Include="Validation.fs" />
     <Compile Include="Recurring.fs" />
+    <Compile Include="HistoryGate.fs" />
     <Compile Include="Storage.fs" />
     <Compile Include="CSharpIntegration.fs" />
     <Compile Include="AnomalyRules.fs" />

@@ -229,15 +229,16 @@ module Program =
 
     /// Bounds the memory of analytics: a request that waits too long gets a clear
     /// answer instead of exhausting the process.
+    let private analyticsWait = TimeSpan.FromSeconds 15.0
+
+    let private analyticsBusy : HttpHandler =
+        setHttpHeader "Retry-After" "5" >=> setStatusCode 503 >=> json {| error = "Analytics are busy. Please retry shortly." |}
+
     let withAnalyticsGate (handler: HttpHandler) : HttpHandler =
         fun next ctx -> task {
-            let! acquired = Storage.historyGate.WaitAsync(TimeSpan.FromSeconds 15.0, ctx.RequestAborted)
-            if not acquired then
-                ctx.SetHttpHeader("Retry-After", "5")
-                return! (setStatusCode 503 >=> json {| error = "Analytics are busy. Please retry shortly." |}) next ctx
-            else
-                try return! handler next ctx
-                finally Storage.historyGate.Release() |> ignore
+            match! HistoryGate.tryRun (getUserId ctx) analyticsWait ctx.RequestAborted (fun () -> handler next ctx) with
+            | Some result -> return result
+            | None -> return! analyticsBusy next ctx
         }
 
     let conflict (message: string) : HttpHandler =
@@ -272,14 +273,17 @@ module Program =
                 (setStatusCode 404 >=> json {| error = "Budget not found" |}) next ctx
 
     let loadDemoDataHandler : HttpHandler =
-        fun next ctx ->
+        fun next ctx -> task {
             let userId = getUserId ctx
             let expenses = DemoData.generate userId DateTime.UtcNow
             match Storage.seedDemo userId expenses DemoData.budgets with
-            | None -> (setStatusCode 409 >=> json {| error = "Demo data can only be loaded into an empty account" |}) next ctx
+            | None -> return! (setStatusCode 409 >=> json {| error = "Demo data can only be loaded into an empty account" |}) next ctx
             | Some inserted ->
-                let anomalies = AnomalyEngine.runAll userId
-                json {| expenses = inserted; budgets = List.length DemoData.budgets; anomalies = anomalies |} next ctx
+                match! AnomalyEngine.tryRunAll analyticsWait ctx.RequestAborted userId with
+                | None -> scheduleDetection ctx
+                | Some _ -> ()
+                return! json {| expenses = inserted; budgets = List.length DemoData.budgets; anomalies = Storage.getOpenAnomalyExpenseIds userId |> List.length |} next ctx
+        }
 
     let getCSharpHandler : HttpHandler =
         fun next ctx -> json (CSharpIntegration.view (getUserId ctx) (currencyParam ctx)) next ctx
@@ -463,9 +467,11 @@ module Program =
             else (setStatusCode 404 >=> json {|error="Pending import not found."|}) next ctx
         
     let runAnomaliesHandler : HttpHandler =
-        fun next ctx ->
-            let count = AnomalyEngine.runAll (getUserId ctx)
-            json {| detected = count; message = sprintf "Anomaly detection completed. Found %d anomalies." count |} next ctx
+        fun next ctx -> task {
+            match! AnomalyEngine.tryRunAll analyticsWait ctx.RequestAborted (getUserId ctx) with
+            | None -> return! analyticsBusy next ctx
+            | Some count -> return! json {| detected = count; message = sprintf "Anomaly detection completed. Found %d anomalies." count |} next ctx
+        }
             
     let patchAnomalyHandler (id: int) : HttpHandler =
         fun next ctx ->

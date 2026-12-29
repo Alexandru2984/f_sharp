@@ -228,10 +228,6 @@ module Storage =
             tx.Commit()
             Some expenses.Length
 
-    /// Each analytics request and detection run holds one account's history in
-    /// memory. At most two do so at a time; the rest wait their turn.
-    let historyGate = new System.Threading.SemaphoreSlim(2, 2)
-
     /// The user's full history for analytics, without descriptions. Rows are read
     /// one by one and repeated names are shared, so a full account costs a few
     /// megabytes instead of a copy of every text.

@@ -238,7 +238,7 @@ let ``updateExpense only touches the owner's row`` () =
 let ``deleteExpense removes the expense and its anomalies`` () =
     let userId = freshUser ()
     let expense = Storage.insertExpense userId (mkDto 10m "Food" "KFC" (DateTime(2026, 6, 1, 2, 0, 0))) |> ok
-    AnomalyEngine.runAll userId |> ignore
+    runAll userId |> ignore
     Assert.NotEmpty(Storage.getAnomalies userId) // NIGHT rule fired
     Assert.True(Storage.deleteExpense userId expense.Id)
     Assert.Empty(Storage.getExpenseHistory userId)
@@ -256,7 +256,7 @@ let ``engine detects the seeded scenarios end to end`` () =
     for month in 3..5 do
         Storage.insertExpense userId (mkDto 15.99m "Entertainment" "Netflix" (DateTime(2026, month, 5, 10, 0, 0))) |> ignore
     Storage.insertExpense userId (mkDto 19.99m "Entertainment" "Netflix" (DateTime(2026, 6, 5, 10, 0, 0))) |> ignore
-    let detected = AnomalyEngine.runAll userId
+    let detected = runAll userId
     let anomalies = Storage.getAnomalies userId
     Assert.Equal(detected, anomalies.Length)
     Assert.Contains(anomalies, fun a -> a.RuleCode = "DUPLICATE")
@@ -268,12 +268,12 @@ let ``resolved anomalies are never resurrected by a re-run`` () =
     let userId = freshUser ()
     Storage.insertExpense userId (mkDto 42.5m "Food" "KFC" (DateTime(2026, 6, 10, 13, 0, 0))) |> ignore
     Storage.insertExpense userId (mkDto 42.5m "Food" "KFC" (DateTime(2026, 6, 10, 13, 4, 0))) |> ignore
-    AnomalyEngine.runAll userId |> ignore
+    runAll userId |> ignore
 
     let duplicate = Storage.getAnomalies userId |> List.find (fun a -> a.RuleCode = "DUPLICATE")
     Assert.True(Storage.resolveAnomaly userId duplicate.Id)
 
-    AnomalyEngine.runAll userId |> ignore
+    runAll userId |> ignore
     let after = Storage.getAnomalies userId
     Assert.DoesNotContain(after, fun a -> a.RuleCode = "DUPLICATE")
 
@@ -310,9 +310,9 @@ let ``extreme page numbers do not overflow into first-page results`` () =
 let ``anomaly IDs remain stable across unchanged runs`` () =
     let userId = freshUser ()
     Storage.insertExpense userId (mkDto 10m "Other" "Night" (DateTime(2026,6,1,2,0,0))) |> ignore
-    AnomalyEngine.runAll userId |> ignore
+    runAll userId |> ignore
     let first = (Assert.Single(Storage.getAnomalies userId)).Id
-    AnomalyEngine.runAll userId |> ignore
+    runAll userId |> ignore
     Assert.Equal(first,(Assert.Single(Storage.getAnomalies userId)).Id)
 
 [<Fact>]
@@ -372,7 +372,7 @@ let ``reports count all alerts beyond the API display cap`` () =
     let userId = freshUser ()
     let expenses = [1..120] |> List.map(fun day -> mkDto 10m "Other" (sprintf "Night%d" day) (DateTime(2026,6,1,2,0,0)))
     Storage.insertExpenses userId expenses |> ignore
-    AnomalyEngine.runAll userId |> ignore
+    runAll userId |> ignore
     Assert.Equal(100,(Storage.getAnomalies userId).Length)
     Assert.Equal(120,(Stats.getDashboardStats userId None).AnomalyCount)
     Assert.Equal(120,(Stats.getMonthlyReport userId "2026-06" None).AnomalyCount)
@@ -476,8 +476,8 @@ let ``a repeated detection run keeps the stored findings unchanged`` () =
     let user = freshUser ()
     for hour in 1 .. 3 do
         Storage.insertExpense user (mkDto 10m "Food" "KFC" (DateTime(2026, 6, hour, hour, 0, 0))) |> ignore
-    Assert.Equal(3, AnomalyEngine.runAll user)
+    Assert.Equal(3, runAll user)
     let first = Storage.getAnomalies user
-    Assert.Equal(3, AnomalyEngine.runAll user)
+    Assert.Equal(3, runAll user)
     Assert.Equal<Anomaly list>(first, Storage.getAnomalies user)
     Assert.Equal(3, (Storage.getOpenAnomalyExpenseIds user).Length)
