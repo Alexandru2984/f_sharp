@@ -65,6 +65,11 @@ module ImportWorkflow =
         conn.Execute("DELETE FROM ImportBatches WHERE Status='preview' AND ExpiresAt<=@Now", {|Now=DateTime.UtcNow|}) |> ignore
 
     let createPreview userId (fileName: string) (parsed: BankCsv.Parsed) =
+        let categoryRules = Planning.rules userId
+        let categorized (row: CsvPreviewRow) =
+            match row.Expense |> Option.bind (fun e -> Planning.ruleFor categoryRules e.Merchant) with
+            | Some rule -> { row with Expense = row.Expense |> Option.map (fun e -> { e with Category = rule.Category }) }
+            | None -> row
         use conn = new SqliteConnection(Storage.connectionString)
         conn.Open()
         use tx = conn.BeginTransaction()
@@ -76,7 +81,7 @@ module ImportWorkflow =
         elif pending + parsed.Rows.Length > 100000 then
             Error (429,"Import preview capacity is busy. Try again after existing previews expire.")
         else
-            let rows = markDuplicates (existingKeys conn tx userId) parsed.Rows
+            let rows = markDuplicates (existingKeys conn tx userId) (parsed.Rows |> List.map categorized)
             let name = fileName.Replace('\\','/').Split('/') |> Array.last
             let safeName = name |> Seq.filter (Char.IsControl >> not) |> Seq.truncate 100 |> Seq.toArray |> String
             let batch = { Id=Guid.NewGuid().ToString("N"); UserId=userId; FileName=if safeName="" then "import.csv" else safeName
@@ -169,6 +174,7 @@ type ImportPreviewCleanup(loggerFactory: ILoggerFactory) =
                 try
                     ImportWorkflow.pruneExpired()
                     Accounts.pruneSessions DateTime.UtcNow
+                    Accounts.removeExpiredGuests DateTime.UtcNow
                 with _ -> logger.LogWarning("Expired import cleanup deferred; the database may be busy.")
                 do! System.Threading.Tasks.Task.Delay(TimeSpan.FromMinutes(1.0), cancellationToken)
         with :? OperationCanceledException -> ()

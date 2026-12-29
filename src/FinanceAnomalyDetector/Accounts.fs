@@ -110,3 +110,115 @@ module Accounts =
     let pruneSessions (now: DateTime) =
         use conn = connect ()
         conn.Execute("DELETE FROM Sessions WHERE ExpiresAt<=@Now OR LastSeenAt<@Idle", {| Now=now; Idle=now.AddDays(-30.0) |}) |> ignore
+
+    // ---- second step ----
+
+    let savePendingTotp userId (encrypted: string) =
+        use conn = connect ()
+        conn.Execute("UPDATE Users SET TotpPending=@Secret WHERE Id=@Id", {| Id=userId; Secret=encrypted |}) |> ignore
+
+    /// The pending secret becomes active only if it is still the one confirmed.
+    let enableTotp userId (encrypted: string) (step: int64) =
+        use conn = connect ()
+        conn.Execute("UPDATE Users SET TotpSecret=TotpPending,TotpPending=NULL,TotpLastStep=@Step WHERE Id=@Id AND TotpPending=@Secret",
+            {| Id=userId; Secret=encrypted; Step=step |}) > 0
+
+    let disableTotp userId =
+        use conn = connect ()
+        conn.Execute("UPDATE Users SET TotpSecret=NULL,TotpPending=NULL,TotpLastStep=0 WHERE Id=@Id", {| Id=userId |}) |> ignore
+
+    /// Each code works once: a step can only move forward.
+    let useTotpStep userId (step: int64) =
+        use conn = connect ()
+        conn.Execute("UPDATE Users SET TotpLastStep=@Step WHERE Id=@Id AND TotpLastStep<@Step", {| Id=userId; Step=step |}) > 0
+
+    // ---- recovery codes ----
+
+    [<Literal>]
+    let RecoveryCodeCount = 8
+
+    /// Codes are written by hand, so separators and letter case do not matter.
+    let normalizeCode (code: string) =
+        if isNull code then "" else code.ToUpperInvariant() |> String.filter Char.IsAsciiLetterOrDigit
+
+    let newRecoveryCodes userId =
+        let codes = [ for _ in 1 .. RecoveryCodeCount -> Totp.toBase32 (RandomNumberGenerator.GetBytes 10) ]
+        use conn = connect ()
+        use tx = conn.BeginTransaction()
+        conn.Execute("DELETE FROM RecoveryCodes WHERE UserId=@UserId", {| UserId=userId |}, tx) |> ignore
+        for code in codes do
+            conn.Execute("INSERT INTO RecoveryCodes(UserId,CodeHash) VALUES(@UserId,@Hash)", {| UserId=userId; Hash=digest code |}, tx) |> ignore
+        tx.Commit()
+        codes |> List.map (fun code -> String.Join("-", code |> Seq.chunkBySize 4 |> Seq.map String))
+
+    let recoveryCodesLeft userId =
+        use conn = connect ()
+        conn.QuerySingle<int>("SELECT COUNT(*) FROM RecoveryCodes WHERE UserId=@UserId", {| UserId=userId |})
+
+    let hasRecoveryCode userId code =
+        use conn = connect ()
+        conn.QuerySingle<int>("SELECT COUNT(*) FROM RecoveryCodes WHERE UserId=@UserId AND CodeHash=@Hash", {| UserId=userId; Hash=digest (normalizeCode code) |}) > 0
+
+    let useRecoveryCode userId code =
+        use conn = connect ()
+        conn.Execute("DELETE FROM RecoveryCodes WHERE UserId=@UserId AND CodeHash=@Hash", {| UserId=userId; Hash=digest (normalizeCode code) |}) > 0
+
+    // ---- guests ----
+
+    [<Literal>]
+    let MaxGuests = 300
+    let guestLifetime = TimeSpan.FromHours 24.0
+
+    /// None while the maximum number of guests is active.
+    let createGuest (now: DateTime) =
+        use conn = connect ()
+        conn.Query<User>("""INSERT INTO Users(Username,PasswordHash,SessionVersion,CreatedAt,IsGuest,ExpiresAt)
+            SELECT @Name,'!',lower(hex(randomblob(32))),@Now,1,@ExpiresAt WHERE (SELECT COUNT(*) FROM Users WHERE IsGuest=1)<@Max RETURNING *""",
+            {| Name="guest-" + RandomNumberGenerator.GetHexString(12, true); Now=now; ExpiresAt=now+guestLifetime; Max=MaxGuests |}) |> Seq.tryHead
+
+    /// Turns a guest into a regular account; false when the name is taken.
+    let claimGuest userId (username: string) (passwordHash: string) =
+        use conn = connect ()
+        conn.Execute("""UPDATE Users SET Username=@Name,PasswordHash=@Hash,IsGuest=0,ExpiresAt=NULL WHERE Id=@Id AND IsGuest=1
+            AND NOT EXISTS(SELECT 1 FROM Users WHERE Username=@Name COLLATE NOCASE AND Id<>@Id)""", {| Id=userId; Name=username; Hash=passwordHash |}) > 0
+
+    let removeExpiredGuests (now: DateTime) =
+        let expired =
+            use conn = connect ()
+            conn.Query<int>("SELECT Id FROM Users WHERE IsGuest=1 AND ExpiresAt<=@Now LIMIT 50", {| Now=now |}) |> List.ofSeq
+        expired |> List.iter Storage.deleteAccount
+
+    // ---- export ----
+
+    /// Secrets and digests are useless to the owner and stay out of the export.
+    let private hiddenColumns = set [ "Sessions.Id"; "CSharpConnections.TokenCiphertext"; "ImportProfiles.Signature" ]
+
+    /// Writes everything the account holds, row by row.
+    let export userId (output: IO.Stream) = task {
+        use writer = new Json.Utf8JsonWriter(output)
+        use conn = connect ()
+        writer.WriteStartObject()
+        writer.WriteString("exportedAt", DateTime.UtcNow)
+        writer.WriteString("username", (Storage.getUserById userId).Value.Username)
+        for table in Storage.accountTables |> List.filter ((<>) "RecoveryCodes") do
+            writer.WriteStartArray(Json.JsonNamingPolicy.CamelCase.ConvertName table)
+            use command = conn.CreateCommand(CommandText = sprintf "SELECT * FROM %s WHERE UserId=$id" table)
+            command.Parameters.AddWithValue("$id", userId) |> ignore
+            use reader = command.ExecuteReader()
+            while reader.Read() do
+                writer.WriteStartObject()
+                for i in 0 .. reader.FieldCount - 1 do
+                    let column = reader.GetName i
+                    if column <> "UserId" && not (hiddenColumns.Contains(table + "." + column)) then
+                        let name = Json.JsonNamingPolicy.CamelCase.ConvertName column
+                        match reader.GetValue i with
+                        | :? int64 as n -> writer.WriteNumber(name, n)
+                        | :? double as n -> writer.WriteNumber(name, decimal n)
+                        | :? string as s -> writer.WriteString(name, s)
+                        | _ -> writer.WriteNull name
+                writer.WriteEndObject()
+                if writer.BytesPending > 65536 then do! writer.FlushAsync()
+            writer.WriteEndArray()
+        writer.WriteEndObject()
+        do! writer.FlushAsync()
+    }

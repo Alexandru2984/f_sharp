@@ -25,7 +25,7 @@ let private freshUser () =
     user.Id
 
 let private previewImport userId dtos =
-    let parsed : BankCsv.Parsed = {Rows=dtos |> List.mapi (fun i dto -> {RowNumber=i+2;Status="ready";Expense=Some dto;Errors=[]});TotalRows=dtos.Length}
+    let parsed : BankCsv.Parsed = {Rows=dtos |> List.mapi (fun i dto -> {RowNumber=i+2;Status="ready";Expense=Some dto;Errors=[]});TotalRows=dtos.Length;Headers=[||]}
     match ImportWorkflow.createPreview userId "bank.csv" parsed with Ok p -> p | Error e -> failwithf "%A" e
 
 let private ok = function Ok value -> value | Error error -> failwithf "%A" error
@@ -481,3 +481,172 @@ let ``a repeated detection run keeps the stored findings unchanged`` () =
     Assert.Equal(3, runAll user)
     Assert.Equal<Anomaly list>(first, Storage.getAnomalies user)
     Assert.Equal(3, (Storage.getOpenAnomalyExpenseIds user).Length)
+
+// ---- the whole account ----
+
+[<Fact>]
+let ``every table with account data is covered by export and deletion`` () =
+    initDb.Force()
+    use conn = new SqliteConnection(Storage.connectionString)
+    let tables =
+        conn.Query<string>("SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) c ON c.name='UserId' WHERE m.type='table'") |> Set.ofSeq
+    Assert.Equal<Set<string>>(tables, Set.ofList Storage.accountTables)
+
+let private filledUser () =
+    let user = freshUser ()
+    DemoData.load user |> ignore
+    runAll user |> ignore
+    Storage.muteFromAnomaly user (Storage.getAnomalyViews user false).Head.Id |> ignore
+    Planning.addRule user { Pattern="Lidl"; MatchKind="contains"; Category="Groceries" } |> ignore
+    Accounts.newRecoveryCodes user |> ignore
+    Accounts.startSession user false "Firefox" "192.0.2.*" DateTime.UtcNow |> ignore
+    previewImport user [ mkDto 10m "Food" "Shop" (DateTime(2026,11,3)) ] |> ignore
+    user
+
+let private rowsOf user =
+    use conn = new SqliteConnection(Storage.connectionString)
+    Storage.accountTables |> List.sumBy (fun t -> conn.QuerySingle<int>(sprintf "SELECT COUNT(*) FROM %s WHERE UserId=@U" t, {| U=user |}))
+
+[<Fact>]
+let ``deleting an account removes every row and nobody else's`` () =
+    let gone, stays = filledUser (), filledUser ()
+    let before = rowsOf stays
+    Storage.deleteAccount gone
+    Assert.Equal(0, rowsOf gone)
+    Assert.True((Storage.getUserById gone).IsNone)
+    Assert.Equal(before, rowsOf stays)
+
+[<Fact>]
+let ``clearing records keeps the account usable`` () =
+    let user = filledUser ()
+    Storage.clearRecords user
+    Assert.True((Storage.getUserById user).IsSome)
+    Assert.Equal(Accounts.RecoveryCodeCount, Accounts.recoveryCodesLeft user)
+    Assert.Empty(Storage.getExpenseHistory user)
+    Assert.Empty(Planning.goals user DateTime.UtcNow)
+    Assert.True((DemoData.load user).IsSome)
+
+[<Fact>]
+let ``the export is complete and holds no secrets`` () =
+    let user = filledUser ()
+    Accounts.savePendingTotp user "pending-secret"
+    use stream = new MemoryStream()
+    (Accounts.export user stream).Wait()
+    let text = Text.Encoding.UTF8.GetString(stream.ToArray())
+    use document = Text.Json.JsonDocument.Parse text
+    Assert.Equal((Storage.getExpenseHistory user).Length, document.RootElement.GetProperty("expenses").GetArrayLength())
+    Assert.Equal(2, document.RootElement.GetProperty("goals").GetArrayLength())
+    let session = (Accounts.sessions user DateTime.UtcNow).Head
+    for secret in [ session.Id; "pending-secret"; "passwordHash"; "codeHash"; "tokenCiphertext" ] do
+        Assert.DoesNotContain(secret, text, StringComparison.OrdinalIgnoreCase)
+
+[<Fact>]
+let ``recovery codes work once in any notation`` () =
+    let user = freshUser ()
+    let codes = Accounts.newRecoveryCodes user
+    Assert.Equal(Accounts.RecoveryCodeCount, (List.distinct codes).Length)
+    let typed = codes.Head.ToLowerInvariant().Replace("-", " ")
+    Assert.True(Accounts.useRecoveryCode user typed)
+    Assert.False(Accounts.useRecoveryCode user typed)
+    Assert.False(Accounts.useRecoveryCode user "")
+    Assert.False(Accounts.useRecoveryCode (freshUser ()) codes[1])
+    Accounts.newRecoveryCodes user |> ignore
+    Assert.False(Accounts.useRecoveryCode user codes[1])
+
+[<Fact>]
+let ``a one-time code step cannot be replayed`` () =
+    let user = freshUser ()
+    Accounts.savePendingTotp user "secret"
+    Assert.False(Accounts.enableTotp user "another" 10L)
+    Assert.True(Accounts.enableTotp user "secret" 10L)
+    Assert.False(Accounts.useTotpStep user 10L)
+    Assert.True(Accounts.useTotpStep user 11L)
+    Assert.False(Accounts.useTotpStep user 9L)
+
+[<Fact>]
+let ``guests expire with their data and can become accounts`` () =
+    initDb.Force()
+    let now = DateTime.UtcNow
+    let expired = (Accounts.createGuest (now.AddHours -25.0)).Value
+    let kept = (Accounts.createGuest (now.AddHours -25.0)).Value
+    let active = (Accounts.createGuest now).Value
+    DemoData.load expired.Id |> ignore
+    let taken = (Storage.getUserById (freshUser ())).Value.Username
+    Assert.False(Accounts.claimGuest kept.Id (taken.ToUpperInvariant()) "hash")
+    Assert.True(Accounts.claimGuest kept.Id (sprintf "claimed_%d" kept.Id) "hash")
+    Assert.False(Accounts.claimGuest kept.Id "again" "hash")
+    Assert.Equal(None, Storage.findForSignIn active.Username |> Option.map (fun u -> u.Id))
+    Accounts.removeExpiredGuests now
+    Assert.True((Storage.getUserById expired.Id).IsNone)
+    Assert.Equal(0, rowsOf expired.Id)
+    Assert.True((Storage.getUserById kept.Id).IsSome && (Storage.getUserById active.Id).IsSome)
+
+[<Fact>]
+let ``goals never go below zero and belong to one account`` () =
+    let user, other = freshUser (), freshUser ()
+    let id = (Planning.addGoal user { Name="Trip"; TargetAmount=100m; Currency="EUR"; Deadline=Nullable() }).Value
+    let add owner amount = Planning.addGoalEntry owner id { Amount=amount; Note=null; Date=DateTime(2026,11,3) }
+    Assert.Equal(Ok (), add user 0.30m)
+    Assert.True(match add user -0.31m with Error (409, _) -> true | _ -> false)
+    Assert.Equal(Ok (), add user -0.30m)
+    Assert.True(match add other 5m with Error (404, _) -> true | _ -> false)
+    Assert.False(Planning.deleteGoal other id)
+    Assert.True(Planning.deleteGoal user id)
+    Assert.Empty(Planning.goals user DateTime.UtcNow)
+
+[<Fact>]
+let ``applying a rule respects more specific rules and other accounts`` () =
+    let user, other = freshUser (), freshUser ()
+    for owner in [ user; other ] do
+        for merchant in [ "Uber Trip"; "Uber Eats"; "Shop" ] do
+            Storage.insertExpense owner (mkDto 10m "Misc" merchant (DateTime(2026,11,3))) |> ok |> ignore
+    let broad = (Planning.addRule user { Pattern="uber"; MatchKind="contains"; Category="Transport" }).Value
+    Planning.addRule user { Pattern="uber eats"; MatchKind="exact"; Category="Eating out" } |> ignore
+    Assert.Equal(Some 1, Planning.applyRule user broad.Id false)
+    Assert.Equal(Some 1, Planning.applyRule user broad.Id true)
+    Assert.Equal(Some 0, Planning.applyRule user broad.Id true)
+    Assert.Equal(None, Planning.applyRule other broad.Id true)
+    let category merchant = (Storage.getExpenseHistory user |> List.find (fun e -> e.Merchant = merchant)).Category
+    Assert.Equal(("Transport", "Misc", "Misc"), (category "Uber Trip", category "Uber Eats", category "Shop"))
+    Assert.All(Storage.getExpenseHistory other, fun e -> Assert.Equal("Misc", e.Category))
+    let preview = previewImport user [ mkDto 3m "Misc" "UBER EATS" (DateTime(2026,11,4)) ]
+    Assert.Contains("Eating out", Text.Json.JsonSerializer.Serialize preview)
+
+[<Fact>]
+let ``bulk changes and renames stay inside the account`` () =
+    let user, other = freshUser (), freshUser ()
+    let add owner category = (Storage.insertExpense owner (mkDto 10m category "Shop" (DateTime(2026,11,3))) |> ok).Id
+    let a, b, foreign = add user "Food", add user "Food", add other "Food"
+    Assert.Equal(1, Storage.bulkCategorize user [ a; foreign ] "Fun")
+    Assert.Equal(1, Storage.bulkDelete user [ b; foreign ])
+    Assert.Equal("Food", (Storage.getExpenseById other foreign).Value.Category)
+    Storage.setBudget user "Fun" "USD" 10m |> ignore
+    Storage.setBudget user "Leisure" "USD" 20m |> ignore
+    Assert.Equal(1, Storage.renameCategory user "Fun" "Leisure")
+    let budget = Assert.Single(Storage.getBudgets user)
+    Assert.Equal(("Leisure", 20m), (budget.Category, budget.LimitAmount))
+    Assert.Equal(1, Storage.renameCategory user "Leisure" "Leisure")
+    Assert.Single(Storage.getBudgets user) |> ignore
+
+[<Fact>]
+let ``muted rules, reopened findings and own settings survive a new run`` () =
+    let user = freshUser ()
+    DemoData.load user |> ignore
+    runAll user |> ignore
+    let findings = Storage.getAnomalyViews user false
+    let night = findings |> List.find (fun a -> a.RuleCode = "NIGHT")
+    Assert.True(Storage.muteFromAnomaly user night.Id)
+    runAll user |> ignore
+    Assert.DoesNotContain(Storage.getAnomalyViews user false, fun a -> a.RuleCode = "NIGHT")
+    Assert.True(Storage.deleteMute user (Assert.Single(Storage.getMutes user)).Id)
+    runAll user |> ignore
+    let again = Storage.getAnomalyViews user false |> List.find (fun a -> a.RuleCode = "NIGHT")
+    Assert.True(Storage.resolveAnomaly user again.Id)
+    Assert.True((Assert.Single(Storage.getAnomalyViews user true)).ResolvedAt.HasValue)
+    Assert.True(Storage.reopenAnomaly user again.Id)
+    Assert.False(Storage.reopenAnomaly (freshUser ()) again.Id)
+    AnomalyEngine.saveSettings user { AnomalyRules.defaults with DisabledRules=[ "NIGHT" ] }
+    runAll user |> ignore
+    Assert.DoesNotContain(Storage.getAnomalyViews user false, fun a -> a.RuleCode = "NIGHT")
+    Storage.savePreferences user { Storage.getPreferences user with DetectionJson="{broken" }
+    Assert.Equal(AnomalyRules.defaults, AnomalyEngine.settingsOf user)

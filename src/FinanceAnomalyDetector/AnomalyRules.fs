@@ -12,7 +12,7 @@ module AnomalyRules =
         elif score >= 40 then "medium"
         else "low"
 
-    let mkAnomaly (expenseId: int) (code: string) (score: int) (reason: string) (recommendation: string) =
+    let mkAnomaly (expenseId: int) (code: string) (score: int) (reason: string) (recommendation: string) : Anomaly =
         { Id = 0
           UserId = 0
           ExpenseId = expenseId
@@ -22,7 +22,39 @@ module AnomalyRules =
           Reason = reason
           Recommendation = recommendation
           DetectedAt = DateTime.UtcNow
-          IsResolved = false }
+          IsResolved = false
+          Typical = Nullable() }
+
+    let defaults = {
+        OutlierDeviations = 3m
+        MerchantMultiple = 4m
+        HikePercent = 20
+        DuplicateMinutes = 10
+        NightStart = 1
+        NightEnd = 4
+        NewMerchantMultiple = 5m
+        BurstCount = 4
+        DisabledRules = []
+    }
+
+    let ruleCodes = [ "CAT_OUTLIER"; "MERCHANT_SPIKE"; "SUB_HIKE"; "DUPLICATE"; "BURST"; "NEW_MERCHANT"; "CAT_CHANGE"; "NIGHT" ]
+
+    let validateSettings (s: DetectionSettings) =
+        let within low high value = value >= low && value <= high
+        if isNull (box s.DisabledRules) || s.DisabledRules |> List.exists (fun r -> not (List.contains r ruleCodes)) then Error "Unknown rule."
+        elif not (within 2m 8m s.OutlierDeviations) then Error "Category sensitivity must be between 2 and 8."
+        elif not (within 1.5m 20m s.MerchantMultiple) then Error "The merchant multiple must be between 1.5 and 20."
+        elif not (within 5 200 s.HikePercent) then Error "The price increase must be between 5 and 200 percent."
+        elif not (within 1 1440 s.DuplicateMinutes) then Error "The duplicate window must be between 1 minute and 24 hours."
+        elif not (within 0 23 s.NightStart && within 0 23 s.NightEnd) then Error "Night hours must be between 0 and 23."
+        elif not (within 2m 50m s.NewMerchantMultiple) then Error "The new merchant multiple must be between 2 and 50."
+        elif not (within 3 20 s.BurstCount) then Error "The number of rapid charges must be between 3 and 20."
+        else Ok { s with DisabledRules = List.distinct s.DisabledRules }
+
+    let private comparedWith (typical: decimal) (anomaly: Anomaly) : Anomaly = { anomaly with Typical = Nullable(Math.Round(typical, 2)) }
+
+    /// A bank export without times puts every charge at midnight.
+    let private hasTime (date: DateTime) = date.TimeOfDay <> TimeSpan.Zero
 
     /// Running sums over a set of expense amounts. The engine builds one per
     /// category/merchant group and derives leave-one-out views in O(1),
@@ -51,7 +83,8 @@ module AnomalyRules =
 
     /// CAT_OUTLIER core: `agg` covers the category history excluding the
     /// expense itself. z-score when n >= 5, 3x-average for 3 <= n < 5.
-    let checkCategoryOutlierAgg (expense: Expense) (agg: AmountAggregate) =
+    let checkCategoryOutlierWith (settings: DetectionSettings) (expense: Expense) (agg: AmountAggregate) =
+        let limit = float settings.OutlierDeviations
         let n = agg.N
         if n >= 5 then
             let mean = agg.Sum / float n
@@ -59,28 +92,34 @@ module AnomalyRules =
             let stdDev = sqrt variance
             if stdDev > 0.0 then
                 let z = (float expense.Amount - mean) / stdDev
-                if z >= 3.0 then
-                    let score = min 100 (50 + int (z * 10.0))
+                // Very steady prices make any cent look extreme, hence the second condition.
+                if z >= limit && float expense.Amount > mean * 1.3 then
+                    let score = min 100 (50 + int (min z 10.0 * 10.0))
                     Some (mkAnomaly expense.Id "CAT_OUTLIER" score
-                            (sprintf "Amount is %.1f standard deviations above the '%s' average." z expense.Category)
-                            "Review this transaction and check if it was intentional.")
+                            (sprintf "Charges in '%s' are usually around %.2f; this one is %.1f times that." expense.Category mean (float expense.Amount / mean))
+                            "Review this transaction and check if it was intentional."
+                          |> comparedWith (decimal mean))
                 else None
-            elif mean > 0.0 && float expense.Amount > mean * 3.0 then
+            elif mean > 0.0 && float expense.Amount > mean * limit then
                 // Identical historical amounts: fall back to the multiple check.
                 let score = 70
                 Some (mkAnomaly expense.Id "CAT_OUTLIER" score
-                        (sprintf "Amount breaks a perfectly stable '%s' spending pattern." expense.Category)
-                        "Review this transaction and check if it was intentional.")
+                        (sprintf "Every other charge in '%s' is %.2f." expense.Category mean)
+                        "Review this transaction and check if it was intentional."
+                      |> comparedWith (decimal mean))
             else None
         elif n >= 3 then
             let avg = agg.SumDec / decimal n
-            if avg > 0m && expense.Amount > avg * 3m then
+            if avg > 0m && expense.Amount > avg * settings.OutlierDeviations then
                 let score = int (min 100m ((expense.Amount / avg) * 10m + 50m))
                 Some (mkAnomaly expense.Id "CAT_OUTLIER" score
-                        (sprintf "Expense is %.1fx higher than the category average." (float (expense.Amount / avg)))
-                        "Review this transaction and check if it was intentional.")
+                        (sprintf "This is %.1f times the '%s' average, based on a short history." (float (expense.Amount / avg)) expense.Category)
+                        "Review this transaction and check if it was intentional."
+                      |> comparedWith avg)
             else None
         else None
+
+    let checkCategoryOutlierAgg expense agg = checkCategoryOutlierWith defaults expense agg
 
     /// CAT_OUTLIER: statistical outlier within the expense's category.
     let checkCategoryOutlier (expense: Expense) (history: Expense list) =
@@ -92,17 +131,20 @@ module AnomalyRules =
 
     /// MERCHANT_SPIKE core: `agg` covers the merchant history excluding the
     /// expense itself.
-    let checkMerchantSpikeAgg (expense: Expense) (agg: AmountAggregate) =
+    let checkMerchantSpikeWith (settings: DetectionSettings) (expense: Expense) (agg: AmountAggregate) =
         if agg.N < 2 then None
         else
             let avg = agg.SumDec / decimal agg.N
             if avg = 0m then None
-            elif expense.Amount > avg * 4m then
+            elif expense.Amount > avg * settings.MerchantMultiple then
                 let score = int (min 100m ((expense.Amount / avg) * 10m + 40m))
                 Some (mkAnomaly expense.Id "MERCHANT_SPIKE" score
-                        (sprintf "Unusually large amount for merchant %s." expense.Merchant)
-                        "Verify the purchase amount.")
+                        (sprintf "You usually spend about %.2M at %s; this is %.1M times that." avg expense.Merchant (expense.Amount / avg))
+                        "Verify the purchase amount."
+                      |> comparedWith avg)
             else None
+
+    let checkMerchantSpikeAgg expense agg = checkMerchantSpikeWith defaults expense agg
 
     /// MERCHANT_SPIKE: unusually large amount versus the merchant's history.
     let checkMerchantSpike (expense: Expense) (history: Expense list) =
@@ -140,12 +182,22 @@ module AnomalyRules =
                     "Check whether you were charged twice for the same purchase.")
         else None
 
-    let private mkSubHike (expense: Expense) (usualAmount: decimal) =
-        if usualAmount > 0m && expense.Amount > usualAmount * 1.2m && expense.Amount - usualAmount > 1m then
+    let duplicateAnomaly (minutes: int) (expense: Expense) =
+        let window =
+            if not (hasTime expense.Date) then "on the same day"
+            elif minutes % 60 = 0 then sprintf "within %d h" (minutes / 60)
+            else sprintf "within %d minutes" minutes
+        mkAnomaly expense.Id "DUPLICATE" 85
+            (sprintf "%s charged %.2M twice %s." expense.Merchant expense.Amount window)
+            "Check whether you were charged twice for the same purchase."
+
+    let private mkSubHike (settings: DetectionSettings) (expense: Expense) (usualAmount: decimal) =
+        if usualAmount > 0m && expense.Amount > usualAmount * (1m + decimal settings.HikePercent / 100m) && expense.Amount - usualAmount > 1m then
             let pct = int (min (decimal Int32.MaxValue) (((expense.Amount / usualAmount) - 1m) * 100m))
             Some (mkAnomaly expense.Id "SUB_HIKE" 60
                     (sprintf "Recurring charge at %s is %d%% above its usual %.2M." expense.Merchant pct usualAmount)
-                    "Check whether this subscription's price increased.")
+                    "Check whether this subscription's price increased."
+                  |> comparedWith usualAmount)
         else None
 
     /// Evaluates the prior-charge aggregates for the SUB_HIKE stability
@@ -153,7 +205,7 @@ module AnomalyRules =
     /// months, coefficient of variation <= 0.2). Returns the rounded usual
     /// amount when the pattern is stable.
     let private stableRecurringAmount (n: int) (sum: float) (sumSquares: float) (monthCount: int) =
-        if n < Recurring.MinOccurrences || monthCount < Recurring.MinDistinctMonths then None
+        if n < Recurring.MinOccurrences || monthCount < Recurring.MinDistinctMonths || not (Recurring.isMonthly n monthCount) then None
         else
             let mean = sum / float n
             if mean <= 0.0 then None
@@ -165,7 +217,7 @@ module AnomalyRules =
     /// SUB_HIKE batch form: walks one merchant's charges chronologically,
     /// checking each against the aggregates of the strictly earlier ones -
     /// O(n log n) per merchant instead of O(n) per expense.
-    let detectSubscriptionHikes (merchantCharges: Expense list) =
+    let detectSubscriptionHikes (settings: DetectionSettings) (merchantCharges: Expense list) =
         let byDate =
             merchantCharges
             |> List.sortBy (fun e -> e.Date)
@@ -178,7 +230,7 @@ module AnomalyRules =
         for _, group in byDate do
             // Same-timestamp charges never see each other as "prior".
             match stableRecurringAmount n sum sumSquares (Set.count months) with
-            | Some usual -> for e in group do mkSubHike e usual |> Option.iter hikes.Add
+            | Some usual -> for e in group do mkSubHike settings e usual |> Option.iter hikes.Add
             | None -> ()
             for e in group do
                 let v = float e.Amount
@@ -203,13 +255,50 @@ module AnomalyRules =
                 sumSquares <- sumSquares + v * v
                 months <- Set.add (e.Date.Year, e.Date.Month) months
         stableRecurringAmount n sum sumSquares (Set.count months)
-        |> Option.bind (mkSubHike expense)
+        |> Option.bind (mkSubHike defaults expense)
 
-    /// NIGHT: transaction timestamped deep in the night (1 AM - 4 AM).
-    let checkNightSpending (expense: Expense) =
+    /// NIGHT: transaction inside the night hours, both ends included. The
+    /// range may cross midnight.
+    let checkNightWith (settings: DetectionSettings) (expense: Expense) =
         let hour = expense.Date.Hour
-        if hour >= 1 && hour <= 4 then
+        let inside =
+            if settings.NightStart <= settings.NightEnd then hour >= settings.NightStart && hour <= settings.NightEnd
+            else hour >= settings.NightStart || hour <= settings.NightEnd
+        if inside && hasTime expense.Date then
             Some (mkAnomaly expense.Id "NIGHT" 50
-                    "Transaction occurred late at night (1 AM - 4 AM)."
+                    (sprintf "Paid at %s, during your night hours." (expense.Date.ToString "HH:mm"))
                     "Confirm if you made this purchase.")
         else None
+
+    let checkNightSpending expense = checkNightWith defaults expense
+
+    /// BURST: many charges at one merchant within an hour, the way stolen cards
+    /// are tested. The charge that reaches the limit is flagged, once per hour.
+    let detectBursts (settings: DetectionSettings) (merchantCharges: Expense list) =
+        let window = System.Collections.Generic.Queue<Expense>()
+        [ for e in merchantCharges |> List.filter (fun e -> hasTime e.Date) |> List.sortBy (fun e -> e.Date, e.Id) do
+            while window.Count > 0 && (e.Date - window.Peek().Date).TotalMinutes > 60.0 do window.Dequeue() |> ignore
+            window.Enqueue e
+            if window.Count >= settings.BurstCount then
+                yield mkAnomaly e.Id "BURST" 75
+                        (sprintf "%d charges at %s within one hour." window.Count e.Merchant)
+                        "Rapid small charges can mean a card is being tested. Check them with your bank if they are not yours."
+                window.Clear() ]
+
+    /// NEW_MERCHANT: the only charge at a merchant is far above everyday
+    /// spending. Needs enough history to know what everyday spending is.
+    let detectNewMerchants (settings: DetectionSettings) (currencyCharges: Expense list) =
+        if currencyCharges.Length < 20 then []
+        else
+            let amounts = currencyCharges |> List.map (fun e -> e.Amount) |> Array.ofList |> Array.sort
+            let median = amounts[amounts.Length / 2]
+            let upper = amounts[amounts.Length * 9 / 10]
+            if median <= 0m then []
+            else
+                currencyCharges |> List.groupBy (fun e -> e.Merchant) |> List.choose (function
+                    | _, [ e ] when e.Amount > median * settings.NewMerchantMultiple && e.Amount >= upper ->
+                        Some (mkAnomaly e.Id "NEW_MERCHANT" (int (min 80m (45m + e.Amount / median)))
+                                (sprintf "First charge at %s, and well above your typical %.2M." e.Merchant median)
+                                "Make sure you recognise this merchant."
+                              |> comparedWith median)
+                    | _ -> None)

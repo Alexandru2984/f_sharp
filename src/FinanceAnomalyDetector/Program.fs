@@ -32,8 +32,7 @@ module Program =
         | true, d -> Some d
         | _ -> None
 
-    let private currencyParam (ctx: HttpContext) =
-        ctx.TryGetQueryStringValue "currency" |> Option.filter (String.IsNullOrWhiteSpace >> not)
+    let private currencyParam = ReviewApi.currencyParam
 
     let private expenseQuery (ctx: HttpContext) =
         try
@@ -153,7 +152,7 @@ module Program =
             let month =
                 match ctx.TryGetQueryStringValue "month" with
                 | Some m when not (String.IsNullOrWhiteSpace m) -> m
-                | _ -> DateTime.UtcNow.ToString("yyyy-MM")
+                | _ -> (Clock.now (getUserId ctx)).ToString("yyyy-MM")
             if System.Text.RegularExpressions.Regex.IsMatch(month, @"\A[0-9]{4}-(0[1-9]|1[0-2])\z") then
                 json (Stats.getMonthlyReport (getUserId ctx) month (currencyParam ctx)) next ctx
             else
@@ -170,8 +169,7 @@ module Program =
     let loadDemoDataHandler : HttpHandler =
         fun next ctx -> task {
             let userId = getUserId ctx
-            let expenses = DemoData.generate userId DateTime.UtcNow
-            match Storage.seedDemo userId expenses DemoData.budgets with
+            match DemoData.load userId with
             | None -> return! (setStatusCode 409 >=> json {| error = "Demo data can only be loaded into an empty account" |}) next ctx
             | Some inserted ->
                 match! AnomalyEngine.tryRunAll analyticsWait ctx.RequestAborted userId with
@@ -257,9 +255,6 @@ module Program =
                             return! badRequest "Could not parse the CSV file; check the header row and delimiters" next ctx
             }
 
-    let getAnomaliesHandler : HttpHandler =
-        fun next ctx -> json (Storage.getAnomalies (getUserId ctx)) next ctx
-
     // Bound simultaneous CSV parsing/commits independently of per-user throttling.
     let private importGate = new System.Threading.SemaphoreSlim(2,2)
 
@@ -300,7 +295,11 @@ module Program =
                     use reader = new StreamReader(stream, System.Text.UTF8Encoding(false,true), false)
                     if not preview then
                         let delimiter = if form.ContainsKey("delimiter") then form["delimiter"].ToString() else "auto"
-                        return! json (BankCsv.inspect delimiter reader) next ctx
+                        let found = BankCsv.inspect delimiter reader
+                        let remembered =
+                            Planning.importProfile (getUserId ctx) (Planning.importSignature found.Headers)
+                            |> Option.map System.Text.Json.JsonSerializer.Deserialize<CsvOptions>
+                        return! json {| headers=found.Headers; sample=found.Sample; totalRows=found.TotalRows; delimiter=found.Delimiter; remembered=remembered |} next ctx
                     else
                         let raw = form["options"].ToString()
                         if raw.Length>8192 then return! badRequest "CSV options are too large." next ctx
@@ -308,7 +307,10 @@ module Program =
                             let options = System.Text.Json.JsonSerializer.Deserialize<CsvOptions>(raw, System.Text.Json.JsonSerializerOptions(PropertyNameCaseInsensitive=true))
                             let parsed = BankCsv.parse options reader
                             match ImportWorkflow.createPreview (getUserId ctx) file.FileName parsed with
-                            | Ok result -> return! json result next ctx
+                            | Ok result ->
+                                // The same bank uses the same columns next month.
+                                Planning.rememberImport (getUserId ctx) (Planning.importSignature parsed.Headers) (System.Text.Json.JsonSerializer.Serialize options)
+                                return! json result next ctx
                             | Error (code,message) -> return! (setStatusCode code >=> json {|error=message|}) next ctx
             with
             | :? System.Text.DecoderFallbackException -> return! badRequest "The file must use UTF-8 encoding." next ctx
@@ -407,7 +409,18 @@ module Program =
                 routef "/api/imports/%s" importPreviewHandler
                 route "/api/expenses" >=> getExpensesHandler
                 route "/api/expenses/export" >=> exportCsvHandler
-                route "/api/anomalies" >=> getAnomaliesHandler
+                route "/api/anomalies" >=> ReviewApi.anomalies
+                route "/api/detection" >=> ReviewApi.detection
+                route "/api/overview" >=> ReviewApi.overview
+                route "/api/cashflow" >=> ReviewApi.cashflow
+                route "/api/merchants" >=> ReviewApi.merchants
+                route "/api/merchants/detail" >=> ReviewApi.merchant
+                route "/api/recurring/calendar.ics" >=> ReviewApi.calendar
+                route "/api/budgets/suggestions" >=> ReviewApi.budgetSuggestions
+                route "/api/reports/yearly" >=> ReviewApi.yearly
+                route "/api/incomes" >=> PlanningApi.incomes
+                route "/api/goals" >=> PlanningApi.goals
+                route "/api/rules" >=> PlanningApi.rules
                 route "/api/recurring" >=> withAnalyticsGate getRecurringHandler
                 route "/api/insights" >=> withAnalyticsGate getInsightsHandler
                 route "/api/integrations/csharp" >=> withAnalyticsGate getCSharpHandler
@@ -417,8 +430,9 @@ module Program =
                 route "/api/trends" >=> withAnalyticsGate getTrendsHandler
                 route "/api/budgets" >=> withAnalyticsGate getBudgetsHandler
                 route "/api/reports/monthly" >=> withAnalyticsGate getMonthlyReportHandler
-                route "/api/me" >=> fun next ctx -> json {| username = ctx.User.Identity.Name |} next ctx
+                route "/api/me" >=> AccountApi.meHandler
                 route "/api/account/sessions" >=> AccountApi.sessionsHandler
+                route "/api/account/export" >=> AccountApi.exportHandler
             ]
             POST >=> choose [
                 route "/api/imports/inspect" >=> readUpload >=> bankCsvHandler false
@@ -427,16 +441,37 @@ module Program =
                 routef "/api/imports/%s/undo" undoImportHandler
                 route "/api/expenses" >=> postExpenseHandler
                 route "/api/expenses/import-csv" >=> readUpload >=> withImportGate importCsvHandler
+                route "/api/expenses/bulk" >=> ReviewApi.bulk
+                route "/api/categories/rename" >=> ReviewApi.renameCategory
                 route "/api/anomalies/run" >=> runAnomaliesHandler
+                route "/api/anomalies/resolve-all" >=> ReviewApi.resolveAll
+                routef "/api/anomalies/%i/mute" ReviewApi.mute
+                route "/api/detection/preview" >=> ReviewApi.previewDetection
+                route "/api/incomes" >=> PlanningApi.addIncome
+                route "/api/goals" >=> PlanningApi.addGoal
+                routef "/api/goals/%i/entries" PlanningApi.addGoalEntry
+                route "/api/rules" >=> PlanningApi.addRule
+                routef "/api/rules/%i/apply" PlanningApi.applyRule
                 route "/api/budgets" >=> postBudgetHandler
                 route "/api/demo-data" >=> loadDemoDataHandler
                 route "/api/account/change-password" >=> AccountApi.changePasswordHandler
                 route "/api/account/revoke-sessions" >=> AccountApi.revokeSessionsHandler
+                route "/api/account/second-step/start" >=> AccountApi.startTotpHandler
+                route "/api/account/second-step/enable" >=> AccountApi.enableTotpHandler
+                route "/api/account/second-step/disable" >=> AccountApi.disableTotpHandler
+                route "/api/account/recovery-codes" >=> AccountApi.recoveryCodesHandler
+                route "/api/account/claim" >=> AccountApi.claimHandler
+                route "/api/account/clear" >=> AccountApi.clearRecordsHandler
+                route "/api/account/delete" >=> AccountApi.deleteAccountHandler
                 route "/api/integrations/csharp/connect" >=> connectCSharpHandler
                 route "/api/integrations/csharp/sync" >=> synchronizeCSharp None
             ]
             PUT >=> choose [
                 routef "/api/expenses/%i" putExpenseHandler
+                routef "/api/incomes/%i" PlanningApi.updateIncome
+                routef "/api/goals/%i" PlanningApi.updateGoal
+                route "/api/detection" >=> ReviewApi.saveDetection
+                route "/api/preferences" >=> PlanningApi.savePreferences
             ]
             DELETE >=> choose [
                 routef "/api/imports/%s" discardImportHandler
@@ -445,9 +480,15 @@ module Program =
                 routef "/api/expenses/%i" deleteExpenseHandler
                 routef "/api/account/sessions/%s" AccountApi.endSessionHandler
                 routef "/api/budgets/%s" deleteBudgetHandler
+                routef "/api/incomes/%i" PlanningApi.deleteIncome
+                routef "/api/goals/%i/entries/%i" PlanningApi.deleteGoalEntry
+                routef "/api/goals/%i" PlanningApi.deleteGoal
+                routef "/api/rules/%i" PlanningApi.deleteRule
+                routef "/api/detection/mutes/%i" ReviewApi.unmute
             ]
             PATCH >=> choose [
                 routef "/api/anomalies/%i/resolve" patchAnomalyHandler
+                routef "/api/anomalies/%i/reopen" ReviewApi.reopen
             ]
         ]
 
@@ -457,6 +498,10 @@ module Program =
             POST >=> route "/api/login" >=> AccountApi.loginHandler
             POST >=> route "/api/register" >=> AccountApi.registerHandler
             POST >=> route "/api/logout" >=> AccountApi.logoutHandler
+            POST >=> route "/api/recover" >=> AccountApi.recoverHandler
+            POST >=> route "/api/guest" >=> AccountApi.guestHandler
+            GET >=> route "/api/playground" >=> ReviewApi.playground
+            POST >=> route "/api/playground" >=> ReviewApi.playgroundCheck
             apiRoutes
         ]
 
@@ -546,11 +591,11 @@ module Program =
                                     Window = window,
                                     QueueLimit = 0))
                     let fixedWindow = limited (TimeSpan.FromMinutes 1.0)
-                    if path = "/api/register" then
-                        limited (TimeSpan.FromHours 1.0) ("register:" + ip) 10
-                    elif path = "/api/login" then
+                    if path = "/api/register" || path = "/api/guest" then
+                        limited (TimeSpan.FromHours 1.0) (path + ":" + ip) 10
+                    elif path = "/api/login" || path = "/api/recover" then
                         fixedWindow ("auth:" + ip) 10
-                    elif path.StartsWith("/api/imports") || path.StartsWith("/api/integrations/csharp") || path = "/api/account/change-password" || path = "/api/account/revoke-sessions" || path = "/api/anomalies/run" || path = "/api/demo-data" || path = "/api/expenses/import-csv" then
+                    elif path.StartsWith("/api/imports") || path.StartsWith("/api/integrations/csharp") || (path.StartsWith("/api/account/") && not (HttpMethods.IsGet ctx.Request.Method)) || path = "/api/account/export" || path = "/api/anomalies/run" || path = "/api/demo-data" || path = "/api/expenses/import-csv" then
                         fixedWindow ("heavy:" + principalId) 15
                     elif path.StartsWith("/api/") then
                         fixedWindow ("api:" + principalId) 240

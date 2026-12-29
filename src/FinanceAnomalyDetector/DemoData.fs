@@ -2,16 +2,16 @@ namespace FinanceAnomalyDetector
 
 open System
 
-/// Deterministic sample dataset for empty accounts: ~5 months of realistic
-/// spending that exercises every detection rule (recurring subscriptions
-/// with a price hike, a duplicate charge, a night purchase, an outlier)
-/// plus a second currency so the currency selector has something to show.
+/// Deterministic sample dataset for empty accounts and guests: eight months of
+/// realistic spending up to today that exercises the detection rules, plus a
+/// second currency so the currency selector has something to show.
 module DemoData =
 
     let budgets = [
         "Groceries", 400m
-        "Food", 250m
+        "Eating out", 180m
         "Entertainment", 60m
+        "Transport", 90m
     ]
 
     let private dto amount currency category merchant description (date: DateTime) : ExpenseDto =
@@ -22,60 +22,65 @@ module DemoData =
           Description = description
           Date = date }
 
+    let private months (now: DateTime) = [ for back in 7 .. -1 .. 0 -> DateTime(now.Year, now.Month, 1).AddMonths -back ]
+    let private day (anchor: DateTime) d hour minute =
+        DateTime(anchor.Year, anchor.Month, min d (DateTime.DaysInMonth(anchor.Year, anchor.Month)), hour, minute, 0)
+
     /// Generates the dataset relative to `now`; `seed` varies the jitter so
     /// two demo accounts don't look byte-identical.
     let generate (seed: int) (now: DateTime) =
         let rng = Random(seed)
-        let jitter (base_: decimal) (spread: decimal) =
-            base_ + decimal (rng.NextDouble()) * spread * 2m - spread
+        let around (usual: decimal) (spread: decimal) = Math.Round(usual + decimal (rng.NextDouble()) * spread * 2m - spread, 2)
+        let pick (options: string list) = options[rng.Next options.Length]
+        let ago days hour minute = now.Date.AddDays(-float days).AddHours(float hour).AddMinutes(float minute)
 
-        // Anchor months oldest-first: 4 months back through the current one.
-        let months = [ for back in 4 .. -1 .. 0 -> now.AddMonths(-back) ]
-        let day (anchor: DateTime) d hour minute =
-            DateTime(anchor.Year, anchor.Month, min d (DateTime.DaysInMonth(anchor.Year, anchor.Month)), hour, minute, 0)
-
-        let recurring =
-            months |> List.indexed |> List.collect (fun (i, m) ->
-                let isCurrent = i = months.Length - 1
+        let regular =
+            months now |> List.collect (fun m ->
+                let netflix = day m 5 12 0
                 [ dto 1200m "USD" "Housing" "Sunrise Apartments" "Monthly rent" (day m 1 9 0)
-                  // Netflix price hike lands in the current month.
-                  dto (if isCurrent then 19.99m else 15.99m) "USD" "Entertainment" "Netflix" "Subscription" (day m 5 12 0)
+                  // The most recent charge carries the price increase.
+                  dto (if netflix.AddMonths 1 > now then 19.99m else 15.99m) "USD" "Entertainment" "Netflix" "Subscription" netflix
                   dto 9.99m "USD" "Entertainment" "Spotify" "Subscription" (day m 7 12 30)
                   dto 45m "USD" "Health" "PulseGym" "Membership" (day m 3 18 0)
-                  dto (Math.Round(jitter 82m 8m, 2)) "USD" "Utilities" "PowerGrid Co" "Electricity" (day m 15 10 0) ])
-
-        let groceries =
-            months |> List.collect (fun m ->
-                [ for d in [2; 9; 16; 23] ->
-                    let merchant = if d % 8 = 0 then "Carrefour" else "Lidl"
-                    dto (Math.Round(jitter 62m 22m, 2)) "USD" "Groceries" merchant "Weekly shop" (day m d 17 30) ])
-
-        let food =
-            months |> List.collect (fun m ->
-                [ for d in [6; 13; 27] ->
-                    let merchant = [| "La Piazza"; "Sushi Go"; "Burger Hub" |].[rng.Next(3)]
-                    dto (Math.Round(jitter 38m 16m, 2)) "USD" "Food" merchant "Eating out" (day m d 19 45) ])
-
-        let transport =
-            months |> List.collect (fun m ->
-                [ for d in [4; 11; 18; 25] ->
-                    let merchant = if d % 2 = 0 then "Metro Card" else "Uber"
-                    dto (Math.Round(jitter 11m 5m, 2)) "USD" "Transport" merchant "" (day m d 8 15) ])
+                  dto (around 82m 8m) "USD" "Utilities" "PowerGrid Co" "Electricity" (day m 15 10 0)
+                  for d in [ 2; 6; 9; 13; 16; 20; 23; 27 ] do
+                      dto (around 41m 14m) "USD" "Groceries" (pick [ "Lidl"; "Lidl"; "Carrefour" ]) "" (day m d 17 (rng.Next 60))
+                  for d in [ 4; 8; 12; 19; 22; 26 ] do
+                      dto (around 24m 9m) "USD" "Eating out" (pick [ "La Piazza"; "Sushi Go"; "Burger Hub" ]) "" (day m d 19 (rng.Next 60))
+                  for d in [ 3; 10; 14; 17; 24; 28 ] do
+                      dto (around 9m 4m) "USD" "Transport" (pick [ "Metro Card"; "Uber" ]) "" (day m d 8 (rng.Next 60)) ])
 
         let travel =
-            let m = months.[1]
+            let m = (months now)[4]
             [ dto 120m "EUR" "Travel" "AirConnect" "Flight" (day m 10 6 40)
               dto 200m "EUR" "Travel" "Hotel Aurora" "2 nights" (day m 11 14 0)
               dto 25m "EUR" "Travel" "City Museum" "Tickets" (day m 12 11 0) ]
 
-        let current = List.last months
         let incidents =
-            [ // duplicate charge, 4 minutes apart
-              dto 249.99m "USD" "Shopping" "TechWorld" "Headphones" (day current 12 16 20)
-              dto 249.99m "USD" "Shopping" "TechWorld" "Headphones" (day current 12 16 24)
-              // deep-night purchase
-              dto 89.5m "USD" "Other" "CityBar" "" (day current 13 2 37)
-              // grocery outlier vs the usual 40-85 range
-              dto 720m "USD" "Groceries" "Lidl" "Party stock-up" (day current 20 18 0) ]
+            [ dto 249.99m "USD" "Shopping" "TechWorld" "Headphones" (ago 2 16 20)
+              dto 249.99m "USD" "Shopping" "TechWorld" "Headphones" (ago 2 16 24)
+              dto 89.5m "USD" "Eating out" "CityBar" "" (ago 4 2 37)
+              dto 412m "USD" "Groceries" "Lidl" "Party stock-up" (ago 6 18 0) ]
 
-        recurring @ groceries @ food @ transport @ travel @ incidents
+        regular @ travel @ incidents |> List.filter (fun e -> e.Date <= now)
+
+    let incomes (now: DateTime) : IncomeDto list =
+        months now |> List.collect (fun m ->
+            [ { Amount=2650m; Currency="USD"; Source="Salary"; Note=""; Date=day m 1 8 0 }
+              if m.Month % 2 = 0 then { Amount=380m; Currency="USD"; Source="Freelance"; Note="Design work"; Date=day m 18 12 0 } ])
+        |> List.filter (fun i -> i.Date <= now)
+
+    let goals (now: DateTime) : (GoalDto * GoalEntryDto list) list =
+        let monthly amount = months now |> List.map (fun m -> { Amount=amount; Note=""; Date=day m 2 9 0 }) |> List.filter (fun e -> e.Date <= now)
+        [ { Name="Emergency fund"; TargetAmount=5000m; Currency="USD"; Deadline=Nullable() }, monthly 250m
+          { Name="Two weeks in Lisbon"; TargetAmount=1400m; Currency="USD"; Deadline=Nullable(DateTime(now.Year, now.Month, 1).AddMonths 6) }, monthly 90m ]
+
+    /// Fills an empty account; None when it already has expenses.
+    let load userId =
+        let now = Clock.now userId
+        Storage.seedDemo userId (generate userId now) budgets
+        |> Option.map (fun count ->
+            for income in incomes now do Planning.addIncome userId income |> ignore
+            for goal, entries in goals now do
+                Planning.addGoal userId goal |> Option.iter (fun id -> for entry in entries do Planning.addGoalEntry userId id entry |> ignore)
+            count)

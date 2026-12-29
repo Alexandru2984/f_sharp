@@ -9,7 +9,7 @@ open CsvHelper.Configuration
 
 module BankCsv =
     type Inspection = { Headers : string array; Sample : string array array; TotalRows : int; Delimiter : string }
-    type Parsed = { Rows : CsvPreviewRow list; TotalRows : int }
+    type Parsed = { Rows : CsvPreviewRow list; TotalRows : int; Headers : string array }
 
     let private check condition message = if not condition then invalidArg "CSV" message
     let private supportedDateFormats = set ["iso"; "dd/MM/yyyy"; "MM/dd/yyyy"; "dd.MM.yyyy"]
@@ -85,4 +85,4 @@ module BankCsv =
                         | Ok normalized -> { RowNumber=rowNumber; Status="ready"; Expense=Some normalized; Errors=[] }
                         | Error errors -> invalid errors
                 | _ -> invalid ["Date or amount does not match the selected format."])
-        { Rows=rows; TotalRows=rows.Length }
+        { Rows=rows; TotalRows=rows.Length; Headers=headers }

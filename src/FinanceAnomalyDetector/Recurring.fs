@@ -27,12 +27,16 @@ module Recurring =
     [<Literal>]
     let MaxAmountVariation = 0.2
 
+    /// About one charge a month. Without this, a supermarket visited every week
+    /// for similar amounts would count as a subscription.
+    let isMonthly charges months = charges <= months + max 1 (months / 4)
+
     let detect (expenses: Expense list) =
         expenses
         |> List.groupBy (fun e -> e.Merchant, e.Currency)
         |> List.choose (fun ((merchant, currency), charges) ->
             let months = charges |> List.map (fun e -> e.Date.Year, e.Date.Month) |> List.distinct
-            if charges.Length < MinOccurrences || months.Length < MinDistinctMonths then None
+            if charges.Length < MinOccurrences || months.Length < MinDistinctMonths || not (isMonthly charges.Length months.Length) then None
             else
                 let amounts = charges |> List.map (fun e -> float e.Amount)
                 let mean = List.average amounts

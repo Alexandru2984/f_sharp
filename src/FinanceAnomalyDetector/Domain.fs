@@ -27,7 +27,84 @@ type Anomaly = {
     Recommendation : string
     DetectedAt : DateTime
     IsResolved : bool
+    /// The usual amount this expense was compared with, when the rule has one.
+    Typical : Nullable<decimal>
 }
+
+/// A finding together with the expense it is about.
+[<CLIMutable>]
+type AnomalyView = {
+    Id : int
+    ExpenseId : int
+    RuleCode : string
+    Score : int
+    Severity : string
+    Reason : string
+    Recommendation : string
+    DetectedAt : DateTime
+    IsResolved : bool
+    ResolvedAt : Nullable<DateTime>
+    Typical : Nullable<decimal>
+    Merchant : string
+    Category : string
+    Amount : decimal
+    Currency : string
+    Date : DateTime
+}
+
+[<CLIMutable>]
+type AnomalyMute = { Id : int; RuleCode : string; Merchant : string }
+
+type DetectionSettings = {
+    OutlierDeviations : decimal
+    MerchantMultiple : decimal
+    HikePercent : int
+    DuplicateMinutes : int
+    NightStart : int
+    NightEnd : int
+    NewMerchantMultiple : decimal
+    BurstCount : int
+    DisabledRules : string list
+}
+
+[<CLIMutable>]
+type Preferences = { TimeZone : string; Currency : string; DetectionJson : string }
+
+type PreferencesDto = { TimeZone : string; Currency : string }
+
+[<CLIMutable>]
+type Income = {
+    Id : int
+    Amount : decimal
+    Currency : string
+    Source : string
+    Note : string
+    Date : DateTime
+}
+
+type IncomeDto = { Amount : decimal; Currency : string; Source : string; Note : string; Date : DateTime }
+
+[<CLIMutable>]
+type Goal = {
+    Id : int
+    Name : string
+    TargetAmount : decimal
+    Currency : string
+    Deadline : Nullable<DateTime>
+    CreatedAt : DateTime
+}
+
+type GoalDto = { Name : string; TargetAmount : decimal; Currency : string; Deadline : Nullable<DateTime> }
+
+[<CLIMutable>]
+type GoalEntry = { Id : int; GoalId : int; Amount : decimal; Note : string; Date : DateTime }
+
+type GoalEntryDto = { Amount : decimal; Note : string; Date : DateTime }
+
+[<CLIMutable>]
+type CategoryRule = { Id : int; Pattern : string; MatchKind : string; Category : string }
+
+type CategoryRuleDto = { Pattern : string; MatchKind : string; Category : string }
 
 [<CLIMutable>]
 type Budget = {
@@ -46,6 +123,9 @@ type User = {
     CreatedAt : DateTime
     IsGuest : bool
     ExpiresAt : Nullable<DateTime>
+    /// Encrypted; empty unless the second step is on.
+    TotpSecret : string
+    TotpPending : string
 }
 
 type LoginRequest = {
@@ -57,7 +137,17 @@ type SignInRequest = {
     Username : string
     Password : string
     Remember : bool
+    /// Authenticator or recovery code, for accounts with the second step on.
+    Code : string
 }
+
+type RecoverRequest = { Username : string; RecoveryCode : string; Code : string; NewPassword : string }
+type ConfirmRequest = { Password : string; Code : string }
+type ClaimRequest = { Username : string; Password : string; KeepData : bool }
+type GuestRequest = { TimeZone : string }
+type TotpEnableRequest = { Code : string }
+type BulkRequest = { Ids : int list; Action : string; Category : string }
+type RenameRequest = { From : string; To : string }
 
 type ImportResult = {
     ImportedRows : int

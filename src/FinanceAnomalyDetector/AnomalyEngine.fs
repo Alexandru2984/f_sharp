@@ -11,7 +11,7 @@ module AnomalyEngine =
     /// then scored against O(1) leave-one-out views of its own groups, and
     /// SUB_HIKE runs as a chronological walk per merchant. Keeps a full run
     /// near-linear instead of O(n^2).
-    let detectAll (expenses: Expense list) =
+    let detectWith (settings: DetectionSettings) (expenses: Expense list) =
         let byCategory = expenses |> List.groupBy (fun e -> e.Currency, e.Category) |> Map.ofList
         let byMerchant = expenses |> List.groupBy (fun e -> e.Currency, e.Merchant) |> Map.ofList
         let categoryAggs = byCategory |> Map.map (fun _ group -> AmountAggregate.ofExpenses group)
@@ -23,8 +23,8 @@ module AnomalyEngine =
                 group |> List.groupBy (fun e -> e.Amount) |> List.collect (fun (_, charges) ->
                     let dates = System.Collections.Generic.SortedSet<System.DateTime>()
                     charges |> List.sortBy (fun e -> e.Id) |> List.choose (fun e ->
-                        let lower = e.Date.AddMinutes(-10.0)
-                        let upper = e.Date.AddMinutes(10.0)
+                        let lower = e.Date.AddMinutes(-float settings.DuplicateMinutes)
+                        let upper = e.Date.AddMinutes(float settings.DuplicateMinutes)
                         let duplicate = not (Seq.isEmpty (dates.GetViewBetween(lower, upper)))
                         dates.Add(e.Date) |> ignore
                         if duplicate then Some e.Id else None))) |> Set.ofList
@@ -40,14 +40,31 @@ module AnomalyEngine =
                         if main = e.Category then None
                         else Some (mkAnomaly e.Id "CAT_CHANGE" 65 (sprintf "Merchant '%s' is usually in '%s' but this is '%s'." e.Merchant main e.Category) "Check for misclassification.")
                 let duplicate =
-                    if Set.contains e.Id duplicateIds then
-                        Some (mkAnomaly e.Id "DUPLICATE" 85 (sprintf "Possible duplicate charge of %.2M at %s within 10 minutes." e.Amount e.Merchant) "Check whether you were charged twice for the same purchase.")
-                    else None
-                [ checkCategoryOutlierAgg e (AmountAggregate.excluding e.Amount categoryAggs.[e.Currency, e.Category])
-                  checkMerchantSpikeAgg e (AmountAggregate.excluding e.Amount merchantAggs.[merchantKey])
-                  categoryChange; duplicate; checkNightSpending e ] |> List.choose id)
-        let subscriptionHikes = byMerchant |> Map.toList |> List.collect (snd >> detectSubscriptionHikes)
-        perExpense @ subscriptionHikes
+                    if Set.contains e.Id duplicateIds then Some (duplicateAnomaly settings.DuplicateMinutes e) else None
+                [ checkCategoryOutlierWith settings e (AmountAggregate.excluding e.Amount categoryAggs.[e.Currency, e.Category])
+                  checkMerchantSpikeWith settings e (AmountAggregate.excluding e.Amount merchantAggs.[merchantKey])
+                  categoryChange; duplicate; checkNightWith settings e ] |> List.choose id)
+        let perMerchant =
+            byMerchant |> Map.toList |> List.collect (fun (_, group) -> detectSubscriptionHikes settings group @ detectBursts settings group)
+        let newMerchants = expenses |> List.groupBy (fun e -> e.Currency) |> List.collect (snd >> detectNewMerchants settings)
+        perExpense @ perMerchant @ newMerchants
+        |> List.filter (fun a -> not (List.contains a.RuleCode settings.DisabledRules))
+
+    let detectAll expenses = detectWith defaults expenses
+
+    /// The account's own thresholds; anything unreadable falls back to the defaults.
+    let settingsOf userId =
+        match (Storage.getPreferences userId).DetectionJson with
+        | "" -> defaults
+        | json ->
+            try
+                match System.Text.Json.JsonSerializer.Deserialize<DetectionSettings>(json) |> validateSettings with
+                | Ok settings -> settings
+                | Error _ -> defaults
+            with :? System.Text.Json.JsonException -> defaults
+
+    let saveSettings userId (settings: DetectionSettings) =
+        Storage.savePreferences userId { Storage.getPreferences userId with DetectionJson = System.Text.Json.JsonSerializer.Serialize settings }
 
     /// Re-evaluates every rule for the user's full history. Findings the user
     /// already resolved stay resolved: a fresh anomaly matching a resolved
@@ -59,9 +76,15 @@ module AnomalyEngine =
         let isSuppressed (a: Anomaly) =
             Set.contains (a.ExpenseId, a.RuleCode) resolvedKeys
             || Set.contains (a.ExpenseId, "LEGACY") resolvedKeys
+        let mutes = Storage.getMutes userId |> List.map (fun m -> m.RuleCode, m.Merchant) |> Set.ofList
+        let isMuted =
+            if mutes.IsEmpty then fun _ -> false
+            else
+                let merchants = expenses |> List.map (fun e -> e.Id, e.Merchant) |> dict
+                fun (a: Anomaly) -> Set.contains (a.RuleCode, merchants[a.ExpenseId]) mutes
         let fresh =
-            detectAll expenses
-            |> List.filter (fun a -> not (isSuppressed a))
+            detectWith (settingsOf userId) expenses
+            |> List.filter (fun a -> not (isSuppressed a) && not (isMuted a))
         Storage.replaceUnresolvedAnomalies userId fresh
         fresh.Length
 

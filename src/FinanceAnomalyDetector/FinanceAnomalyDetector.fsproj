@@ -13,8 +13,11 @@
     <Compile Include="Validation.fs" />
     <Compile Include="Recurring.fs" />
     <Compile Include="HistoryGate.fs" />
+    <Compile Include="Totp.fs" />
     <Compile Include="Storage.fs" />
     <Compile Include="Accounts.fs" />
+    <Compile Include="Clock.fs" />
+    <Compile Include="Planning.fs" />
     <Compile Include="CSharpIntegration.fs" />
     <Compile Include="AnomalyRules.fs" />
     <Compile Include="AnomalyEngine.fs" />
@@ -24,8 +27,12 @@
     <Compile Include="Stats.fs" />
     <Compile Include="DemoData.fs" />
     <Compile Include="Insights.fs" />
+    <Compile Include="Review.fs" />
+    <Compile Include="Playground.fs" />
     <Compile Include="Http.fs" />
     <Compile Include="AccountApi.fs" />
+    <Compile Include="PlanningApi.fs" />
+    <Compile Include="ReviewApi.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
 
@@ -35,6 +42,7 @@
     <PackageReference Include="Dapper" Version="2.1.72" />
     <PackageReference Include="DotNetEnv" Version="3.2.0" />
     <PackageReference Include="Giraffe" Version="8.2.0" />
+    <PackageReference Include="QRCoder" Version="1.7.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.10" />
     <!-- Pin the bundled native SQLite above the vuln in 2.1.11 (GHSA-2m69-gcr7-jv3q). -->
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.12" />

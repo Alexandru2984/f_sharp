@@ -85,6 +85,10 @@ def main():
                 assert preview['readyRows']==1 and preview['duplicateRows']==1
                 assert preview['batch']['invalidRows']==1 and preview['batch']['ignoredRows']==1
                 assert 'userId' not in preview['batch']
+                for client,expected in ((owner,options['columns']),(other,None)):
+                    body,h=upload('/inspect',csv,client)
+                    remembered=request('/api/imports/inspect','POST',body,client,h)[0]['remembered']
+                    assert (remembered and remembered['columns'])==expected, 'a column layout is remembered for its owner only'
                 page,_=request('/api/expenses',cookie=owner)
                 assert page['total']==0
                 for suffix,method,data in [('', 'GET',None),('/commit','POST',{'skipDuplicates':False}),('/undo','POST',None)]:
