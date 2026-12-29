@@ -51,6 +51,8 @@ browserSuite('import', async ({ base, width, check, app, open, shot }) => {
     await page.locator('[data-step="columns"] [type="submit"]').click();
     await page.locator('[data-step="commit"] [type="submit"]').click();
     await page.locator('.lead', { hasText: 'saved from' }).waitFor();
+    // The page is drawn once more when the new expenses have arrived.
+    await page.locator('#csv-history .entry', { hasText: 'left out' }).first().waitFor();
     await settled();
     await sound('the receipt', true);
 
