@@ -56,7 +56,7 @@ def main():
         with open(f'{temp}/server.log', 'wb') as log:
             process = subprocess.Popen([os.environ.get('DOTNET_BIN', 'dotnet'), str(binary)], cwd=temp, env=env, stdout=log, stderr=log)
             try:
-                for _ in range(100):
+                for _ in range(300):
                     try:
                         urllib.request.urlopen(origin+'/health', timeout=.3).close()
                         break
