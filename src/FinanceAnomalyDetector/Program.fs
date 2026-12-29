@@ -15,102 +15,14 @@ open Microsoft.AspNetCore.DataProtection
 open System.Security.Claims
 
 module Program =
+    open Http
+
     let errorHandler (ex: Exception) (logger: ILogger) =
         logger.LogError(ex, "An unhandled exception has occurred while executing the request.")
         clearResponse >=> setHttpHeader "Cache-Control" "no-store" >=> setStatusCode 500 >=> json {| error = "Internal server error" |}
 
     let authChallenge : HttpHandler =
         setStatusCode 401 >=> json {| error = "Unauthorized" |}
-
-    let getUserId (ctx: HttpContext) =
-        let claim = ctx.User.FindFirst(ClaimTypes.NameIdentifier)
-        if isNull claim then 0 else int claim.Value
-
-    /// Binds the request body as JSON, mapping malformed payloads to a 400
-    /// instead of letting the exception surface as a 500.
-    let tryBindJson<'T> (ctx: HttpContext) =
-        task {
-            try
-                let! dto = ctx.BindJsonAsync<'T>()
-                return if isNull (box dto) then Error "JSON body must be an object" else Ok dto
-            with _ ->
-                return Error "Invalid JSON body"
-        }
-
-    let badRequest (message: string) : HttpHandler =
-        setStatusCode 400 >=> json {| error = message |}
-
-    /// Kicks off anomaly detection in the background after a data change.
-    let scheduleDetection (ctx: HttpContext) =
-        let logger = ctx.GetLogger("AnomalyEngine")
-        AnomalyEngine.triggerBackgroundRun
-            (fun ex -> logger.LogError(ex, "Background anomaly detection failed"))
-            (getUserId ctx)
-
-    let signInUser (ctx: HttpContext) (user: User) =
-        let claims = [|
-            Claim(ClaimTypes.Name, user.Username)
-            Claim(ClaimTypes.NameIdentifier, user.Id.ToString())
-            Claim("session_version", user.SessionVersion)
-        |]
-        let identity = ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme)
-        ctx.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, ClaimsPrincipal(identity))
-
-    /// A valid BCrypt hash verified against when the username doesn't exist,
-    /// so login timing doesn't reveal whether an account is registered.
-    let private dummyPasswordHash =
-        lazy (BCrypt.Net.BCrypt.HashPassword("finance-anomaly-detector-nonexistent-user"))
-
-    let loginHandler : HttpHandler =
-        fun next ctx ->
-            task {
-                match! tryBindJson<LoginRequest> ctx with
-                | Error msg -> return! badRequest msg next ctx
-                | Ok dto when not (Validation.validLogin dto) ->
-                    return! badRequest "Username and password are required and must be within length limits" next ctx
-                | Ok dto ->
-                    match Storage.getUserByUsername dto.Username with
-                    | Some user when BCrypt.Net.BCrypt.Verify(dto.Password, user.PasswordHash) ->
-                        do! signInUser ctx user
-                        return! json {| status = "success" |} next ctx
-                    | Some _ ->
-                        return! (setStatusCode 401 >=> json {| error = "Invalid credentials" |}) next ctx
-                    | None ->
-                        // Spend a comparable bcrypt verify to equalize timing.
-                        BCrypt.Net.BCrypt.Verify(dto.Password, dummyPasswordHash.Value) |> ignore
-                        return! (setStatusCode 401 >=> json {| error = "Invalid credentials" |}) next ctx
-            }
-
-    let registerHandler : HttpHandler =
-        fun next ctx ->
-            task {
-                match! tryBindJson<LoginRequest> ctx with
-                | Error msg -> return! badRequest msg next ctx
-                | Ok dto ->
-                    match Validation.validateRegistration dto.Username dto.Password with
-                    | Error errors ->
-                        return! (setStatusCode 400 >=> json {| errors = errors |}) next ctx
-                    | Ok () ->
-                        match Storage.getUserByUsername dto.Username with
-                        | Some _ ->
-                            return! badRequest "Username already exists" next ctx
-                        | None ->
-                            try
-                                let hash = BCrypt.Net.BCrypt.HashPassword(dto.Password)
-                                let user = Storage.createUser dto.Username hash
-                                do! signInUser ctx user
-                                return! json {| status = "success" |} next ctx
-                            with :? Microsoft.Data.Sqlite.SqliteException ->
-                                // Unique constraint race between the check and the insert.
-                                return! badRequest "Username already exists" next ctx
-            }
-
-    let logoutHandler : HttpHandler =
-        fun next ctx ->
-            task {
-                do! ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme)
-                return! json {| status = "success" |} next ctx
-            }
 
     let getHealth : HttpHandler =
         fun next ctx -> json {| status = "OK" |} next ctx
@@ -146,7 +58,7 @@ module Program =
                     | true, n when n >= 0m && n <= 100000000m -> n
                     | _ -> invalidArg name "Invalid amount filter")
             let currency = text "currency" 3 |> Option.map (fun c -> c.ToUpperInvariant())
-            if currency |> Option.exists (fun c -> not (System.Text.RegularExpressions.Regex.IsMatch(c, "^[A-Z]{3}$"))) then
+            if currency |> Option.exists (fun c -> not (Validation.isCurrency c)) then
                 invalidArg "currency" "Currency must have three letters"
             let sort = text "sort" 20 |> Option.defaultValue "newest"
             if not (Set.contains sort (set ["newest"; "oldest"; "amount-desc"; "amount-asc"])) then invalidArg "sort" "Invalid sort order"
@@ -227,23 +139,6 @@ module Program =
                 return Some ctx
         }
 
-    /// Bounds the memory of analytics: a request that waits too long gets a clear
-    /// answer instead of exhausting the process.
-    let private analyticsWait = TimeSpan.FromSeconds 15.0
-
-    let private analyticsBusy : HttpHandler =
-        setHttpHeader "Retry-After" "5" >=> setStatusCode 503 >=> json {| error = "Analytics are busy. Please retry shortly." |}
-
-    let withAnalyticsGate (handler: HttpHandler) : HttpHandler =
-        fun next ctx -> task {
-            match! HistoryGate.tryRun (getUserId ctx) analyticsWait ctx.RequestAborted (fun () -> handler next ctx) with
-            | Some result -> return result
-            | None -> return! analyticsBusy next ctx
-        }
-
-    let conflict (message: string) : HttpHandler =
-        setStatusCode 409 >=> json {| error = message |}
-
     let getRecurringHandler : HttpHandler =
         fun next ctx ->
             let currency = currencyParam ctx
@@ -259,7 +154,7 @@ module Program =
                 match ctx.TryGetQueryStringValue "month" with
                 | Some m when not (String.IsNullOrWhiteSpace m) -> m
                 | _ -> DateTime.UtcNow.ToString("yyyy-MM")
-            if System.Text.RegularExpressions.Regex.IsMatch(month, @"^\d{4}-(0[1-9]|1[0-2])$") then
+            if System.Text.RegularExpressions.Regex.IsMatch(month, @"\A[0-9]{4}-(0[1-9]|1[0-2])\z") then
                 json (Stats.getMonthlyReport (getUserId ctx) month (currencyParam ctx)) next ctx
             else
                 badRequest "month must have the format yyyy-MM" next ctx
@@ -315,32 +210,6 @@ module Program =
             if Storage.dismissIntegrationPriceAlert (getUserId ctx) sourceId then json {| status="success" |} next ctx
             else (setStatusCode 404 >=> json {| error="Alert not found" |}) next ctx
 
-    let changePasswordHandler : HttpHandler =
-        fun next ctx ->
-            task {
-                match! tryBindJson<ChangePasswordRequest> ctx with
-                | Error msg -> return! badRequest msg next ctx
-                | Ok dto ->
-                    match Storage.getUserById (getUserId ctx) with
-                    | Some user when not (String.IsNullOrEmpty dto.OldPassword) && dto.OldPassword.Length <= 128 && BCrypt.Net.BCrypt.Verify(dto.OldPassword, user.PasswordHash) ->
-                        match Validation.validatePassword dto.NewPassword with
-                        | Error errors ->
-                            return! (setStatusCode 400 >=> json {| errors = errors |}) next ctx
-                        | Ok () ->
-                            Storage.updatePassword user.Id (BCrypt.Net.BCrypt.HashPassword(dto.NewPassword)) |> ignore
-                            do! signInUser ctx (Storage.getUserById user.Id).Value
-                            return! json {| status = "success" |} next ctx
-                    | _ ->
-                        return! (setStatusCode 400 >=> json {| error = "Current password is incorrect" |}) next ctx
-            }
-        
-    let revokeSessionsHandler : HttpHandler =
-        fun next ctx -> task {
-            Storage.revokeSessions (getUserId ctx) |> ignore
-            do! ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme)
-            return! json {| status = "success" |} next ctx
-        }
-
     let postExpenseHandler : HttpHandler =
         fun next ctx ->
             task {
@@ -394,6 +263,20 @@ module Program =
     // Bound simultaneous CSV parsing/commits independently of per-user throttling.
     let private importGate = new System.Threading.SemaphoreSlim(2,2)
 
+    /// Receives the whole upload before a place is taken: a client that sends
+    /// its file slowly must not hold up everybody else's import.
+    let readUpload : HttpHandler =
+        fun next ctx -> task {
+            if ctx.Request.HasFormContentType then
+                try
+                    let! _ = ctx.Request.ReadFormAsync ctx.RequestAborted
+                    return! next ctx
+                with
+                | :? InvalidDataException -> return! badRequest "Malformed or oversized multipart upload." next ctx
+                | :? BadHttpRequestException as ex -> return! failWith ex.StatusCode "The upload exceeds request limits or is malformed." next ctx
+            else return! next ctx
+        }
+
     let withImportGate (handler: HttpHandler) : HttpHandler =
         fun next ctx -> task {
             let! acquired = importGate.WaitAsync(0,ctx.RequestAborted)
@@ -432,8 +315,6 @@ module Program =
             | :? System.Text.Json.JsonException -> return! badRequest "Column mapping and import options must be valid JSON." next ctx
             | :? CsvHelper.CsvHelperException -> return! badRequest "The CSV could not be read. Check quoting, delimiters and the 2,048-character field limit." next ctx
             | :? ArgumentException as ex -> return! badRequest ex.Message next ctx
-            | :? InvalidDataException -> return! badRequest "Malformed or oversized multipart upload." next ctx
-            | :? BadHttpRequestException as ex -> return! (setStatusCode ex.StatusCode >=> json {|error="The upload exceeds request limits or is malformed."|}) next ctx
     })
 
     let importPreviewHandler id : HttpHandler =
@@ -506,11 +387,11 @@ module Program =
                 match! tryBindJson<Budget> ctx with
                 | Error msg -> return! badRequest msg next ctx
                 | Ok dto ->
-                    if not (Validation.isValidString 100 dto.Category) then
+                    if not (Validation.isValidString 100 dto.Category && Validation.isSingleLine dto.Category) then
                         return! badRequest "Category is required and max 100 chars." next ctx
                     elif not (Validation.isValidAmount dto.LimitAmount) then
                         return! badRequest "Limit must be between 0 and 100,000,000." next ctx
-                    elif isNull dto.Currency || not (System.Text.RegularExpressions.Regex.IsMatch(dto.Currency, "^[A-Za-z]{3}$")) then
+                    elif not (Validation.isCurrency dto.Currency) then
                         return! badRequest "A three-letter currency is required." next ctx
                     else
                         if Storage.setBudget (getUserId ctx) (dto.Category.Trim()) (dto.Currency.ToUpperInvariant()) dto.LimitAmount then
@@ -537,19 +418,20 @@ module Program =
                 route "/api/budgets" >=> withAnalyticsGate getBudgetsHandler
                 route "/api/reports/monthly" >=> withAnalyticsGate getMonthlyReportHandler
                 route "/api/me" >=> fun next ctx -> json {| username = ctx.User.Identity.Name |} next ctx
+                route "/api/account/sessions" >=> AccountApi.sessionsHandler
             ]
             POST >=> choose [
-                route "/api/imports/inspect" >=> bankCsvHandler false
-                route "/api/imports/preview" >=> bankCsvHandler true
+                route "/api/imports/inspect" >=> readUpload >=> bankCsvHandler false
+                route "/api/imports/preview" >=> readUpload >=> bankCsvHandler true
                 routef "/api/imports/%s/commit" commitImportHandler
                 routef "/api/imports/%s/undo" undoImportHandler
                 route "/api/expenses" >=> postExpenseHandler
-                route "/api/expenses/import-csv" >=> importCsvHandler
+                route "/api/expenses/import-csv" >=> readUpload >=> withImportGate importCsvHandler
                 route "/api/anomalies/run" >=> runAnomaliesHandler
                 route "/api/budgets" >=> postBudgetHandler
                 route "/api/demo-data" >=> loadDemoDataHandler
-                route "/api/account/change-password" >=> changePasswordHandler
-                route "/api/account/revoke-sessions" >=> revokeSessionsHandler
+                route "/api/account/change-password" >=> AccountApi.changePasswordHandler
+                route "/api/account/revoke-sessions" >=> AccountApi.revokeSessionsHandler
                 route "/api/integrations/csharp/connect" >=> connectCSharpHandler
                 route "/api/integrations/csharp/sync" >=> synchronizeCSharp None
             ]
@@ -561,6 +443,7 @@ module Program =
                 route "/api/integrations/csharp" >=> disconnectCSharpHandler
                 routef "/api/integrations/csharp/alerts/%s" dismissCSharpPriceHandler
                 routef "/api/expenses/%i" deleteExpenseHandler
+                routef "/api/account/sessions/%s" AccountApi.endSessionHandler
                 routef "/api/budgets/%s" deleteBudgetHandler
             ]
             PATCH >=> choose [
@@ -571,9 +454,9 @@ module Program =
     let webApp =
         choose [
             GET >=> route "/health" >=> getHealth
-            POST >=> route "/api/login" >=> loginHandler
-            POST >=> route "/api/register" >=> registerHandler
-            POST >=> route "/api/logout" >=> logoutHandler
+            POST >=> route "/api/login" >=> AccountApi.loginHandler
+            POST >=> route "/api/register" >=> AccountApi.registerHandler
+            POST >=> route "/api/logout" >=> AccountApi.logoutHandler
             apiRoutes
         ]
 
@@ -606,6 +489,9 @@ module Program =
         match Int32.TryParse(envOr "MAX_EXPENSES_PER_USER" (string Storage.maxExpensesPerUser)) with
         | true, limit when limit > 0 -> Storage.maxExpensesPerUser <- limit
         | _ -> invalidArg "MAX_EXPENSES_PER_USER" "Expected a positive number"
+        match Int64.TryParse(envOr "MAX_DATABASE_MB" "4096") with
+        | true, limit when limit > 0L && limit <= 1048576L -> Storage.maxDatabaseBytes <- limit * 1024L * 1024L
+        | _ -> invalidArg "MAX_DATABASE_MB" "Expected a number of megabytes between 1 and 1048576"
 
         // Hosts permitted as the Origin/Referer of state-changing requests
         // (CSRF defense). Empty -> only the request's own Host is accepted.
@@ -680,18 +566,7 @@ module Program =
                    // __Host- prefix pins the cookie to this host over HTTPS with
                    // Path=/ and no Domain, blocking sibling-subdomain injection.
                    options.Events.OnValidatePrincipal <- fun context -> task {
-                       let principal = context.Principal
-                       let idClaim = principal.FindFirst(ClaimTypes.NameIdentifier)
-                       let stampClaim = principal.FindFirst("session_version")
-                       let valid =
-                           if isNull idClaim || isNull stampClaim then false
-                           else
-                               match Int32.TryParse idClaim.Value with
-                               | true, id ->
-                                   match Storage.getUserById id with
-                                   | Some user -> user.SessionVersion = stampClaim.Value
-                                   | None -> false
-                               | _ -> false
+                       let valid = AccountApi.principalIsValid context.Principal
                        if not valid then
                            context.RejectPrincipal()
                            do! context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme)
@@ -742,8 +617,9 @@ module Program =
         // the CSRF guard sees the authenticated context.
         app.UseAuthentication() |> ignore
         app.UseAuthorization() |> ignore
-        app.UseRateLimiter() |> ignore
 
+        // Before the limiter: a hostile page must not be able to use up the sign-in
+        // allowance of the visitor whose browser it controls.
         // CSRF defense-in-depth: reject state-changing /api requests whose
         // Origin/Referer isn't same-origin (SameSite=Strict cookies alone don't
         // cover sibling subdomains under the shared parent domain).
@@ -757,6 +633,7 @@ module Program =
                     return! next.Invoke(ctx)
             } :> System.Threading.Tasks.Task
         ) |> ignore
+        app.UseRateLimiter() |> ignore
 
         // Map friendly routes to static documents before the static file middleware
         // runs, and attach a strict CSP (all scripts and styles are self-hosted).

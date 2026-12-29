@@ -57,7 +57,7 @@ module CSharpIntegration =
                 | true, id when id <> Guid.Empty
                     && not (String.IsNullOrWhiteSpace s.Name) && s.Name.Length <= 100
                     && s.Cost >= 0m && s.Cost <= 1000000m
-                    && not (isNull s.Currency) && System.Text.RegularExpressions.Regex.IsMatch(s.Currency, "^[A-Za-z]{3}$")
+                    && not (isNull s.Currency) && System.Text.RegularExpressions.Regex.IsMatch(s.Currency, @"\A[A-Za-z]{3}\z")
                     && (s.BillingPeriod = "Monthly" || s.BillingPeriod = "Yearly")
                     && s.NextBillingDate.Year >= 1900 && s.NextBillingDate.Year <= 2100
                     && (isNull s.Category || s.Category.Length <= 100)

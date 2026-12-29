@@ -142,6 +142,22 @@ module Storage =
             WHEN NEW.ImportUnedited=1
             BEGIN UPDATE Expenses SET ImportUnedited=0 WHERE Id=NEW.Id; END""") |> ignore
 
+        conn.Execute("""
+            CREATE TABLE IF NOT EXISTS Sessions(
+                Id TEXT PRIMARY KEY, UserId INTEGER NOT NULL REFERENCES Users(Id),
+                CreatedAt DATETIME NOT NULL, LastSeenAt DATETIME NOT NULL, ExpiresAt DATETIME NOT NULL,
+                IdleMinutes INTEGER NOT NULL, Client TEXT NOT NULL, Network TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS IX_Sessions_User ON Sessions(UserId, LastSeenAt);
+            CREATE TABLE IF NOT EXISTS SecurityEvents(
+                Id INTEGER PRIMARY KEY AUTOINCREMENT, UserId INTEGER NOT NULL REFERENCES Users(Id),
+                Kind TEXT NOT NULL, At DATETIME NOT NULL, Times INTEGER NOT NULL,
+                Client TEXT NOT NULL, Network TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS IX_SecurityEvents_User ON SecurityEvents(UserId, Id);
+        """) |> ignore
+        for column, definition in [ "IsGuest", "INTEGER NOT NULL DEFAULT 0"; "ExpiresAt", "DATETIME" ] do
+            if not (columnExists conn "Users" column) then
+                conn.Execute(sprintf "ALTER TABLE Users ADD COLUMN %s %s" column definition) |> ignore
+
         // Preserve each legacy budget in the account's dominant currency once.
         if not (columnExists conn "Budgets" "Currency") then
             use tx = conn.BeginTransaction()
@@ -165,9 +181,19 @@ module Storage =
     [<Literal>]
     let MaxBudgetsPerUser = 500
 
+    /// Ceiling for the whole database file, so that many accounts together
+    /// cannot fill the disk that other services and the backups share.
+    let mutable maxDatabaseBytes = 4096L * 1024L * 1024L
+
+    let storageIsFull (conn: SqliteConnection) (tx: SqliteTransaction) =
+        let value pragma = conn.QuerySingle<int64>("PRAGMA " + pragma, transaction = tx)
+        (value "page_count" - value "freelist_count") * value "page_size" >= maxDatabaseBytes
+
     /// The reason why `adding` more rows do not fit, or None. Transactions take
     /// the write lock first, so concurrent requests cannot share one allowance.
     let quotaError (conn: SqliteConnection) (tx: SqliteTransaction) userId adding =
+        if storageIsFull conn tx then Some "The service has reached its storage limit. Nothing was added; existing records stay available."
+        else
         let held = conn.QuerySingle<int>("SELECT COUNT(*) FROM Expenses WHERE UserId=@UserId", {| UserId = userId |}, tx)
         if held + adding <= maxExpensesPerUser then None
         else Some (sprintf "This account holds %d of at most %d expenses, so %d more do not fit. Nothing was added." held maxExpensesPerUser adding)
@@ -412,16 +438,26 @@ module Storage =
         use conn = new SqliteConnection(connectionString)
         conn.Execute("UPDATE Users SET PasswordHash = @PasswordHash, SessionVersion = lower(hex(randomblob(32))) WHERE Id = @Id", {| Id = userId; PasswordHash = passwordHash |}) > 0
 
-    let revokeSessions userId =
+    /// The account for a sign-in form: the exact name, or the only one that
+    /// differs just by letter case. Guests have no password to sign in with.
+    let findForSignIn (username: string) =
         use conn = new SqliteConnection(connectionString)
-        conn.Execute("UPDATE Users SET SessionVersion = lower(hex(randomblob(32))) WHERE Id = @Id", {| Id = userId |}) > 0
+        match conn.Query<User>("SELECT * FROM Users WHERE Username=@Username COLLATE NOCASE AND IsGuest=0 LIMIT 3", {| Username=username |}) |> List.ofSeq with
+        | [ only ] -> Some only
+        | several -> several |> List.tryFind (fun u -> u.Username = username)
 
-    let createUser (username: string) (passwordHash: string) =
+    /// None when the name is taken, also when it differs only by letter case.
+    let tryCreateUser (username: string) (passwordHash: string) =
         use conn = new SqliteConnection(connectionString)
-        let sessionVersion = Guid.NewGuid().ToString("N")
-        let sql = "INSERT INTO Users (Username, PasswordHash, SessionVersion, CreatedAt) VALUES (@Username, @PasswordHash, @SessionVersion, @CreatedAt); SELECT last_insert_rowid();"
-        let id = conn.QuerySingle<int>(sql, {| Username = username; PasswordHash = passwordHash; SessionVersion = sessionVersion; CreatedAt = DateTime.UtcNow |})
-        { Id = id; Username = username; PasswordHash = passwordHash; SessionVersion = sessionVersion; CreatedAt = DateTime.UtcNow }
+        conn.Query<User>("""INSERT INTO Users(Username,PasswordHash,SessionVersion,CreatedAt)
+            SELECT @Username,@PasswordHash,lower(hex(randomblob(32))),@Now
+            WHERE NOT EXISTS(SELECT 1 FROM Users WHERE Username=@Username COLLATE NOCASE)
+            RETURNING *""", {| Username=username; PasswordHash=passwordHash; Now=DateTime.UtcNow |}) |> Seq.tryHead
+
+    let createUser username passwordHash =
+        match tryCreateUser username passwordHash with
+        | Some user -> user
+        | None -> invalidOp "Username already exists"
 
     /// Seeds an admin account only when ADMIN_USERNAME and ADMIN_PASSWORD are
     /// provided via environment; never ships a hardcoded default credential.

@@ -295,7 +295,7 @@ let ``password changes and global logout rotate persistent session version`` () 
     Storage.updatePassword userId "changed" |> ignore
     let second = (Storage.getUserById userId).Value.SessionVersion
     Assert.NotEqual<string>(first, second)
-    Storage.revokeSessions userId |> ignore
+    Accounts.endAllSessions userId |> ignore
     Assert.NotEqual<string>(second, (Storage.getUserById userId).Value.SessionVersion)
 
 [<Fact>]

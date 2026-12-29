@@ -14,6 +14,7 @@
     <Compile Include="Recurring.fs" />
     <Compile Include="HistoryGate.fs" />
     <Compile Include="Storage.fs" />
+    <Compile Include="Accounts.fs" />
     <Compile Include="CSharpIntegration.fs" />
     <Compile Include="AnomalyRules.fs" />
     <Compile Include="AnomalyEngine.fs" />
@@ -23,6 +24,8 @@
     <Compile Include="Stats.fs" />
     <Compile Include="DemoData.fs" />
     <Compile Include="Insights.fs" />
+    <Compile Include="Http.fs" />
+    <Compile Include="AccountApi.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
 

@@ -44,11 +44,19 @@ type User = {
     PasswordHash : string
     SessionVersion : string
     CreatedAt : DateTime
+    IsGuest : bool
+    ExpiresAt : Nullable<DateTime>
 }
 
 type LoginRequest = {
     Username : string
     Password : string
+}
+
+type SignInRequest = {
+    Username : string
+    Password : string
+    Remember : bool
 }
 
 type ImportResult = {
