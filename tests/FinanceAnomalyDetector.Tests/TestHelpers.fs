@@ -22,3 +22,7 @@ let mkDto (amount: decimal) category merchant (date: DateTime) : ExpenseDto =
       Merchant = merchant
       Description = ""
       Date = date }
+
+/// One full detection run; tests never compete for a place.
+let runAll userId =
+    (AnomalyEngine.tryRunAll (TimeSpan.FromSeconds 30.0) Threading.CancellationToken.None userId).Result.Value

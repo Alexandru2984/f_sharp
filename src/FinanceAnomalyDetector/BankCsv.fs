@@ -9,7 +9,7 @@ open CsvHelper.Configuration
 
 module BankCsv =
     type Inspection = { Headers : string array; Sample : string array array; TotalRows : int; Delimiter : string }
-    type Parsed = { Rows : CsvPreviewRow list; TotalRows : int }
+    type Parsed = { Rows : CsvPreviewRow list; TotalRows : int; Headers : string array }
 
     let private check condition message = if not condition then invalidArg "CSV" message
     let private supportedDateFormats = set ["iso"; "dd/MM/yyyy"; "MM/dd/yyyy"; "dd.MM.yyyy"]
@@ -57,7 +57,7 @@ module BankCsv =
         check (Set.contains options.DateFormat supportedDateFormats) "Choose an explicit supported date format."
         check (options.DecimalSeparator = "." || options.DecimalSeparator = ",") "Choose dot or comma as the decimal separator."
         check (options.ExpenseSign = "positive" || options.ExpenseSign = "negative") "Choose whether positive or negative amounts represent expenses."
-        check (not (isNull options.DefaultCurrency) && Regex.IsMatch(options.DefaultCurrency, "^[A-Za-z]{3}$")) "A three-letter default currency is required."
+        check (not (isNull options.DefaultCurrency) && Regex.IsMatch(options.DefaultCurrency, @"\A[A-Za-z]{3}\z")) "A three-letter default currency is required."
         check (Validation.isValidString 100 options.DefaultCategory) "A default category of at most 100 characters is required."
         let headers, source, _ = read options.Delimiter reader
         let c = options.Columns
@@ -85,4 +85,4 @@ module BankCsv =
                         | Ok normalized -> { RowNumber=rowNumber; Status="ready"; Expense=Some normalized; Errors=[] }
                         | Error errors -> invalid errors
                 | _ -> invalid ["Date or amount does not match the selected format."])
-        { Rows=rows; TotalRows=rows.Length }
+        { Rows=rows; TotalRows=rows.Length; Headers=headers }

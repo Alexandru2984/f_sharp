@@ -142,6 +142,53 @@ module Storage =
             WHEN NEW.ImportUnedited=1
             BEGIN UPDATE Expenses SET ImportUnedited=0 WHERE Id=NEW.Id; END""") |> ignore
 
+        conn.Execute("""
+            CREATE TABLE IF NOT EXISTS Sessions(
+                Id TEXT PRIMARY KEY, UserId INTEGER NOT NULL REFERENCES Users(Id),
+                CreatedAt DATETIME NOT NULL, LastSeenAt DATETIME NOT NULL, ExpiresAt DATETIME NOT NULL,
+                IdleMinutes INTEGER NOT NULL, Client TEXT NOT NULL, Network TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS IX_Sessions_User ON Sessions(UserId, LastSeenAt);
+            CREATE TABLE IF NOT EXISTS SecurityEvents(
+                Id INTEGER PRIMARY KEY AUTOINCREMENT, UserId INTEGER NOT NULL REFERENCES Users(Id),
+                Kind TEXT NOT NULL, At DATETIME NOT NULL, Times INTEGER NOT NULL,
+                Client TEXT NOT NULL, Network TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS IX_SecurityEvents_User ON SecurityEvents(UserId, Id);
+            CREATE TABLE IF NOT EXISTS RecoveryCodes(
+                UserId INTEGER NOT NULL REFERENCES Users(Id), CodeHash TEXT NOT NULL, PRIMARY KEY(UserId, CodeHash));
+            CREATE TABLE IF NOT EXISTS Preferences(
+                UserId INTEGER PRIMARY KEY REFERENCES Users(Id), TimeZone TEXT NOT NULL DEFAULT '',
+                Currency TEXT NOT NULL DEFAULT '', DetectionJson TEXT NOT NULL DEFAULT '');
+            CREATE TABLE IF NOT EXISTS AnomalyMutes(
+                Id INTEGER PRIMARY KEY AUTOINCREMENT, UserId INTEGER NOT NULL REFERENCES Users(Id),
+                RuleCode TEXT NOT NULL, Merchant TEXT NOT NULL, UNIQUE(UserId, RuleCode, Merchant));
+            CREATE TABLE IF NOT EXISTS Incomes(
+                Id INTEGER PRIMARY KEY AUTOINCREMENT, UserId INTEGER NOT NULL REFERENCES Users(Id),
+                Amount DECIMAL NOT NULL, Currency TEXT NOT NULL, Source TEXT NOT NULL, Note TEXT NOT NULL, Date DATETIME NOT NULL);
+            CREATE INDEX IF NOT EXISTS IX_Incomes_User_Date ON Incomes(UserId, Date);
+            CREATE TABLE IF NOT EXISTS Goals(
+                Id INTEGER PRIMARY KEY AUTOINCREMENT, UserId INTEGER NOT NULL REFERENCES Users(Id),
+                Name TEXT NOT NULL, TargetAmount DECIMAL NOT NULL, Currency TEXT NOT NULL,
+                Deadline DATETIME, CreatedAt DATETIME NOT NULL);
+            CREATE INDEX IF NOT EXISTS IX_Goals_User ON Goals(UserId);
+            CREATE TABLE IF NOT EXISTS GoalEntries(
+                Id INTEGER PRIMARY KEY AUTOINCREMENT, GoalId INTEGER NOT NULL REFERENCES Goals(Id) ON DELETE CASCADE,
+                UserId INTEGER NOT NULL REFERENCES Users(Id), Amount DECIMAL NOT NULL, Note TEXT NOT NULL, Date DATETIME NOT NULL);
+            CREATE INDEX IF NOT EXISTS IX_GoalEntries_Goal ON GoalEntries(GoalId);
+            CREATE TABLE IF NOT EXISTS CategoryRules(
+                Id INTEGER PRIMARY KEY AUTOINCREMENT, UserId INTEGER NOT NULL REFERENCES Users(Id),
+                Pattern TEXT NOT NULL, MatchKind TEXT NOT NULL, Category TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS IX_CategoryRules_User ON CategoryRules(UserId);
+            CREATE TABLE IF NOT EXISTS ImportProfiles(
+                UserId INTEGER NOT NULL REFERENCES Users(Id), Signature TEXT NOT NULL,
+                OptionsJson TEXT NOT NULL, UpdatedAt DATETIME NOT NULL, PRIMARY KEY(UserId, Signature));
+        """) |> ignore
+        for table, column, definition in
+            [ "Users", "IsGuest", "INTEGER NOT NULL DEFAULT 0"; "Users", "ExpiresAt", "DATETIME"
+              "Users", "TotpSecret", "TEXT"; "Users", "TotpPending", "TEXT"; "Users", "TotpLastStep", "INTEGER NOT NULL DEFAULT 0"
+              "Anomalies", "Typical", "DECIMAL"; "Anomalies", "ResolvedAt", "DATETIME" ] do
+            if not (columnExists conn table column) then
+                conn.Execute(sprintf "ALTER TABLE %s ADD COLUMN %s %s" table column definition) |> ignore
+
         // Preserve each legacy budget in the account's dominant currency once.
         if not (columnExists conn "Budgets" "Currency") then
             use tx = conn.BeginTransaction()
@@ -159,18 +206,64 @@ module Storage =
             """, transaction = tx) |> ignore
             tx.Commit()
 
+    /// Every table with account data, in an order that respects references.
+    let accountTables =
+        [ "Anomalies"; "AnomalyMutes"; "GoalEntries"; "Goals"; "Incomes"; "CategoryRules"; "ImportProfiles"; "ImportBatches"
+          "Expenses"; "Budgets"; "IntegrationPriceAlerts"; "PlannedSubscriptions"; "CSharpConnections"; "Preferences"
+          "RecoveryCodes"; "SecurityEvents"; "Sessions" ]
+
+    /// Kept when an account is emptied but not closed.
+    let private credentialTables = set [ "Preferences"; "RecoveryCodes"; "SecurityEvents"; "Sessions" ]
+
+    let private eraseTables userId tables closeAccount =
+        use conn = new SqliteConnection(connectionString)
+        conn.Open()
+        // Freed pages are overwritten, so erased records do not linger in the file.
+        conn.Execute("PRAGMA secure_delete=ON") |> ignore
+        use tx = conn.BeginTransaction()
+        for table in tables do
+            conn.Execute(sprintf "DELETE FROM %s WHERE UserId=@UserId" table, {| UserId=userId |}, tx) |> ignore
+        if closeAccount then conn.Execute("DELETE FROM Users WHERE Id=@UserId", {| UserId=userId |}, tx) |> ignore
+        tx.Commit()
+
+    let deleteAccount userId = eraseTables userId accountTables true
+    let clearRecords userId = eraseTables userId (accountTables |> List.filter (credentialTables.Contains >> not)) false
+
+    let getPreferences userId : Preferences =
+        use conn = new SqliteConnection(connectionString)
+        conn.Query<Preferences>("SELECT TimeZone,Currency,DetectionJson FROM Preferences WHERE UserId=@UserId", {| UserId=userId |})
+        |> Seq.tryHead |> Option.defaultValue { TimeZone=""; Currency=""; DetectionJson="" }
+
+    let savePreferences userId (preferences: Preferences) =
+        use conn = new SqliteConnection(connectionString)
+        conn.Execute("""INSERT INTO Preferences(UserId,TimeZone,Currency,DetectionJson) VALUES(@UserId,@TimeZone,@Currency,@DetectionJson)
+            ON CONFLICT(UserId) DO UPDATE SET TimeZone=excluded.TimeZone,Currency=excluded.Currency,DetectionJson=excluded.DetectionJson""",
+            {| UserId=userId; TimeZone=preferences.TimeZone; Currency=preferences.Currency; DetectionJson=preferences.DetectionJson |}) |> ignore
+
     /// Rows one account may hold. Existing rows stay available when the limit is lowered.
     let mutable maxExpensesPerUser = 50000
 
     [<Literal>]
     let MaxBudgetsPerUser = 500
 
+    /// Ceiling for the whole database file, so that many accounts together
+    /// cannot fill the disk that other services and the backups share.
+    let mutable maxDatabaseBytes = 4096L * 1024L * 1024L
+
+    let storageIsFull (conn: SqliteConnection) (tx: SqliteTransaction) =
+        let value pragma = conn.QuerySingle<int64>("PRAGMA " + pragma, transaction = tx)
+        (value "page_count" - value "freelist_count") * value "page_size" >= maxDatabaseBytes
+
     /// The reason why `adding` more rows do not fit, or None. Transactions take
     /// the write lock first, so concurrent requests cannot share one allowance.
     let quotaError (conn: SqliteConnection) (tx: SqliteTransaction) userId adding =
+        if storageIsFull conn tx then Some "The service has reached its storage limit. Nothing was added; existing records stay available."
+        else
         let held = conn.QuerySingle<int>("SELECT COUNT(*) FROM Expenses WHERE UserId=@UserId", {| UserId = userId |}, tx)
-        if held + adding <= maxExpensesPerUser then None
-        else Some (sprintf "This account holds %d of at most %d expenses, so %d more do not fit. Nothing was added." held maxExpensesPerUser adding)
+        let guest = conn.QuerySingle<int>("SELECT COUNT(*) FROM Users WHERE Id=@UserId AND IsGuest=1", {| UserId = userId |}, tx) > 0
+        let limit = if guest then min 2000 maxExpensesPerUser else maxExpensesPerUser
+        if held + adding <= limit then None
+        else Some (sprintf "This account holds %d of at most %d expenses, so %d more do not fit. Nothing was added." held limit adding)
 
     let private insertExpenseSql = """
         INSERT INTO Expenses (UserId, Amount, Currency, Category, Merchant, Description, Date, CreatedAt)
@@ -227,10 +320,6 @@ module Storage =
                 conn.Execute("INSERT OR IGNORE INTO Budgets(UserId,Category,Currency,LimitAmount) VALUES(@UserId,@Category,'USD',@Limit)", {| UserId=userId; Category=category; Limit=limit |}, tx) |> ignore
             tx.Commit()
             Some expenses.Length
-
-    /// Each analytics request and detection run holds one account's history in
-    /// memory. At most two do so at a time; the rest wait their turn.
-    let historyGate = new System.Threading.SemaphoreSlim(2, 2)
 
     /// The user's full history for analytics, without descriptions. Rows are read
     /// one by one and repeated names are shared, so a full account costs a few
@@ -326,10 +415,33 @@ module Storage =
         tx.Commit()
         affected > 0
 
-    let private insertAnomalySql = """
-        INSERT INTO Anomalies (UserId, ExpenseId, RuleCode, Score, Severity, Reason, Recommendation, DetectedAt, IsResolved)
-        VALUES (@UserId, @ExpenseId, @RuleCode, @Score, @Severity, @Reason, @Recommendation, @DetectedAt, @IsResolved);
-    """
+    /// Applies one change to the listed expenses that belong to the user.
+    let bulkDelete userId (ids: int list) =
+        use conn = new SqliteConnection(connectionString)
+        conn.Open()
+        use tx = conn.BeginTransaction()
+        conn.Execute("DELETE FROM Anomalies WHERE UserId=@UserId AND ExpenseId IN @Ids", {| UserId=userId; Ids=ids |}, tx) |> ignore
+        let changed = conn.Execute("DELETE FROM Expenses WHERE UserId=@UserId AND Id IN @Ids", {| UserId=userId; Ids=ids |}, tx)
+        tx.Commit()
+        changed
+
+    let bulkCategorize userId (ids: int list) (category: string) =
+        use conn = new SqliteConnection(connectionString)
+        conn.Execute("UPDATE Expenses SET Category=@Category, ImportUnedited=0 WHERE UserId=@UserId AND Id IN @Ids", {| UserId=userId; Ids=ids; Category=category |})
+
+    /// Renames a category everywhere. When both names already have a budget in
+    /// one currency, the budget of the new name stays.
+    let renameCategory userId (source: string) (target: string) =
+        use conn = new SqliteConnection(connectionString)
+        conn.Open()
+        use tx = conn.BeginTransaction()
+        let p = {| UserId=userId; Source=source; Target=target |}
+        let changed = conn.Execute("UPDATE Expenses SET Category=@Target WHERE UserId=@UserId AND Category=@Source", p, tx)
+        conn.Execute("""UPDATE OR IGNORE Budgets SET Category=@Target WHERE UserId=@UserId AND Category=@Source;
+            DELETE FROM Budgets WHERE UserId=@UserId AND Category=@Source AND @Source<>@Target;
+            UPDATE CategoryRules SET Category=@Target WHERE UserId=@UserId AND Category=@Source""", p, tx) |> ignore
+        tx.Commit()
+        changed
 
     [<CLIMutable>]
     type private AnomalyKey = { ExpenseId : int; RuleCode : string }
@@ -354,7 +466,7 @@ module Storage =
             let key = struct (known.ExpenseId, known.RuleCode)
             match pending.TryGetValue key with
             | true, fresh ->
-                if known.Score = fresh.Score && known.Severity = fresh.Severity && known.Reason = fresh.Reason && known.Recommendation = fresh.Recommendation then
+                if known.Typical = fresh.Typical && known.Score = fresh.Score && known.Severity = fresh.Severity && known.Reason = fresh.Reason && known.Recommendation = fresh.Recommendation then
                     pending.Remove key |> ignore
             | _ -> outdated.Add known.Id
         for id in outdated do
@@ -362,10 +474,10 @@ module Storage =
         for anomaly in pending.Values do
             let parameters = {| anomaly with UserId = userId |}
             conn.Execute("""
-                UPDATE Anomalies SET Score=@Score, Severity=@Severity, Reason=@Reason, Recommendation=@Recommendation
+                UPDATE Anomalies SET Score=@Score, Severity=@Severity, Reason=@Reason, Recommendation=@Recommendation, Typical=@Typical
                 WHERE UserId=@UserId AND ExpenseId=@ExpenseId AND RuleCode=@RuleCode AND IsResolved=0;
-                INSERT INTO Anomalies (UserId, ExpenseId, RuleCode, Score, Severity, Reason, Recommendation, DetectedAt, IsResolved)
-                SELECT @UserId, @ExpenseId, @RuleCode, @Score, @Severity, @Reason, @Recommendation, @DetectedAt, 0
+                INSERT INTO Anomalies (UserId, ExpenseId, RuleCode, Score, Severity, Reason, Recommendation, DetectedAt, IsResolved, Typical)
+                SELECT @UserId, @ExpenseId, @RuleCode, @Score, @Severity, @Reason, @Recommendation, @DetectedAt, 0, @Typical
                 WHERE EXISTS (SELECT 1 FROM Expenses WHERE Id=@ExpenseId AND UserId=@UserId)
                 AND NOT EXISTS (SELECT 1 FROM Anomalies WHERE UserId=@UserId AND ExpenseId=@ExpenseId
                     AND (RuleCode=@RuleCode OR (RuleCode='LEGACY' AND IsResolved=1)));
@@ -374,8 +486,43 @@ module Storage =
 
     let resolveAnomaly userId (id: int) =
         use conn = new SqliteConnection(connectionString)
-        let sql = "UPDATE Anomalies SET IsResolved = 1 WHERE Id = @Id AND UserId = @UserId"
-        conn.Execute(sql, {| Id = id; UserId = userId |}) > 0
+        let sql = "UPDATE Anomalies SET IsResolved = 1, ResolvedAt = @Now WHERE Id = @Id AND UserId = @UserId"
+        conn.Execute(sql, {| Id = id; UserId = userId; Now = DateTime.UtcNow |}) > 0
+
+    /// Puts a dismissed finding back on the list.
+    let reopenAnomaly userId (id: int) =
+        use conn = new SqliteConnection(connectionString)
+        conn.Execute("UPDATE Anomalies SET IsResolved=0, ResolvedAt=NULL WHERE Id=@Id AND UserId=@UserId AND IsResolved=1", {| Id=id; UserId=userId |}) > 0
+
+    let resolveAll userId =
+        use conn = new SqliteConnection(connectionString)
+        conn.Execute("UPDATE Anomalies SET IsResolved=1, ResolvedAt=@Now WHERE UserId=@UserId AND IsResolved=0", {| UserId=userId; Now=DateTime.UtcNow |})
+
+    let getAnomalyViews userId (dismissed: bool) =
+        use conn = new SqliteConnection(connectionString)
+        conn.Query<AnomalyView>("""SELECT a.Id,a.ExpenseId,a.RuleCode,a.Score,a.Severity,a.Reason,a.Recommendation,a.DetectedAt,
+                a.IsResolved,a.ResolvedAt,a.Typical,e.Merchant,e.Category,e.Amount,e.Currency,e.Date
+            FROM Anomalies a JOIN Expenses e ON e.Id=a.ExpenseId
+            WHERE a.UserId=@UserId AND a.IsResolved=@Dismissed
+            ORDER BY CASE WHEN @Dismissed THEN a.ResolvedAt END DESC, a.Score DESC, e.Date DESC, a.Id LIMIT 200""",
+            {| UserId=userId; Dismissed=dismissed |}) |> List.ofSeq
+
+    let getMutes userId =
+        use conn = new SqliteConnection(connectionString)
+        conn.Query<AnomalyMute>("SELECT Id,RuleCode,Merchant FROM AnomalyMutes WHERE UserId=@UserId ORDER BY Merchant,RuleCode", {| UserId=userId |}) |> List.ofSeq
+
+    /// Stops one rule for the merchant behind a finding.
+    let muteFromAnomaly userId (anomalyId: int) =
+        use conn = new SqliteConnection(connectionString)
+        conn.Execute("""INSERT INTO AnomalyMutes(UserId,RuleCode,Merchant)
+            SELECT a.UserId,a.RuleCode,e.Merchant FROM Anomalies a JOIN Expenses e ON e.Id=a.ExpenseId
+            WHERE a.Id=@Id AND a.UserId=@UserId AND a.RuleCode<>'LEGACY'
+                AND (SELECT COUNT(*) FROM AnomalyMutes WHERE UserId=@UserId)<500
+            ON CONFLICT DO UPDATE SET Merchant=excluded.Merchant""", {| Id=anomalyId; UserId=userId |}) > 0
+
+    let deleteMute userId (id: int) =
+        use conn = new SqliteConnection(connectionString)
+        conn.Execute("DELETE FROM AnomalyMutes WHERE Id=@Id AND UserId=@UserId", {| Id=id; UserId=userId |}) > 0
 
     let getAnomalies userId =
         use conn = new SqliteConnection(connectionString)
@@ -416,16 +563,26 @@ module Storage =
         use conn = new SqliteConnection(connectionString)
         conn.Execute("UPDATE Users SET PasswordHash = @PasswordHash, SessionVersion = lower(hex(randomblob(32))) WHERE Id = @Id", {| Id = userId; PasswordHash = passwordHash |}) > 0
 
-    let revokeSessions userId =
+    /// The account for a sign-in form: the exact name, or the only one that
+    /// differs just by letter case. Guests have no password to sign in with.
+    let findForSignIn (username: string) =
         use conn = new SqliteConnection(connectionString)
-        conn.Execute("UPDATE Users SET SessionVersion = lower(hex(randomblob(32))) WHERE Id = @Id", {| Id = userId |}) > 0
+        match conn.Query<User>("SELECT * FROM Users WHERE Username=@Username COLLATE NOCASE AND IsGuest=0 LIMIT 3", {| Username=username |}) |> List.ofSeq with
+        | [ only ] -> Some only
+        | several -> several |> List.tryFind (fun u -> u.Username = username)
 
-    let createUser (username: string) (passwordHash: string) =
+    /// None when the name is taken, also when it differs only by letter case.
+    let tryCreateUser (username: string) (passwordHash: string) =
         use conn = new SqliteConnection(connectionString)
-        let sessionVersion = Guid.NewGuid().ToString("N")
-        let sql = "INSERT INTO Users (Username, PasswordHash, SessionVersion, CreatedAt) VALUES (@Username, @PasswordHash, @SessionVersion, @CreatedAt); SELECT last_insert_rowid();"
-        let id = conn.QuerySingle<int>(sql, {| Username = username; PasswordHash = passwordHash; SessionVersion = sessionVersion; CreatedAt = DateTime.UtcNow |})
-        { Id = id; Username = username; PasswordHash = passwordHash; SessionVersion = sessionVersion; CreatedAt = DateTime.UtcNow }
+        conn.Query<User>("""INSERT INTO Users(Username,PasswordHash,SessionVersion,CreatedAt)
+            SELECT @Username,@PasswordHash,lower(hex(randomblob(32))),@Now
+            WHERE NOT EXISTS(SELECT 1 FROM Users WHERE Username=@Username COLLATE NOCASE)
+            RETURNING *""", {| Username=username; PasswordHash=passwordHash; Now=DateTime.UtcNow |}) |> Seq.tryHead
+
+    let createUser username passwordHash =
+        match tryCreateUser username passwordHash with
+        | Some user -> user
+        | None -> invalidOp "Username already exists"
 
     /// Seeds an admin account only when ADMIN_USERNAME and ADMIN_PASSWORD are
     /// provided via environment; never ships a hardcoded default credential.

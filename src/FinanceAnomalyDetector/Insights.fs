@@ -32,6 +32,41 @@ module Insights =
         Upcoming : Recurring.RecurringTransaction list
     }
 
+    type Forecast = {
+        Spent : decimal
+        /// Everyday spending per remaining day, without recurring charges.
+        Pace : decimal
+        /// Recurring charges still expected this month.
+        Due : (DateTime * decimal) list
+    }
+
+    /// Rent on the 1st says nothing about the 2nd, so recurring charges are
+    /// counted once, on their day. The pace of the first days of a month leans
+    /// on the last three months, when there is enough history.
+    let forecast (now: DateTime) (active: Recurring.RecurringTransaction list) (money: Expense list) =
+        let first = DateTime(now.Year, now.Month, 1)
+        let monthEnd = first.AddMonths 1
+        let recurring = active |> List.map (fun r -> r.Merchant) |> Set.ofList
+        let sumOf from until onlyVariable =
+            money |> List.sumBy (fun e ->
+                if e.Date >= from && e.Date < until && not (onlyVariable && recurring.Contains e.Merchant) then e.Amount else 0m)
+        let tomorrow = now.Date.AddDays 1.0
+        let variable = sumOf first tomorrow true
+        let start = money |> List.fold (fun earliest e -> min earliest e.Date.Date) first |> max (first.AddMonths -3)
+        let historyDays = decimal (first - start).TotalDays
+        let pace =
+            if historyDays < 45m then variable / decimal now.Day
+            else (variable + 7m * sumOf start first true / historyDays) / (decimal now.Day + 7m)
+        { Spent = sumOf first tomorrow false
+          Pace = pace
+          Due = active |> List.filter (fun r -> r.NextExpectedDate >= tomorrow && r.NextExpectedDate < monthEnd) |> List.map (fun r -> r.NextExpectedDate.Date, r.AverageAmount) }
+
+    let monthEndTotal (now: DateTime) (f: Forecast) =
+        Math.Round(f.Spent + f.Pace * decimal (DateTime.DaysInMonth(now.Year, now.Month) - now.Day) + (f.Due |> List.sumBy snd), 2)
+
+    let activeRecurring (now: DateTime) (money: Expense list) =
+        Recurring.detect money |> List.filter (fun r -> r.LastDate >= now.Date.AddMonths(-2) && r.LastDate < now.Date.AddDays 1.0)
+
     let compute (now: DateTime) (currency: string) (expenses: Expense list) =
         let money = expenses |> List.filter (fun (e: Expense) -> e.Currency = currency)
         let first = DateTime(now.Year, now.Month, 1)
@@ -48,12 +83,12 @@ module Insights =
             [1..now.Day] |> List.mapFold (fun running day ->
                 let amount = Map.tryFind day dailyAmounts |> Option.defaultValue 0m
                 { Day = day; Amount = amount; Cumulative = running + amount }, running + amount) 0m |> fst
-        let active = Recurring.detect money |> List.filter (fun r -> r.LastDate >= now.Date.AddMonths(-2) && r.LastDate < tomorrow)
+        let active = activeRecurring now money
         let recurringMonthly = active |> List.sumBy (fun r -> r.AverageAmount)
         { Month = first.ToString("yyyy-MM"); Currency = currency
           DaysElapsed = now.Day; DaysInMonth = days; DaysRemaining = days - now.Day
           SpentToDate = spent; DailyAverage = Math.Round(spent / decimal now.Day, 2)
-          ProjectedTotal = Math.Round(spent / decimal now.Day * decimal days, 2)
+          ProjectedTotal = monthEndTotal now (forecast now active money)
           BaselineProjectedTotal = Math.Round(spent / decimal now.Day * decimal days, 2)
           PlannedRemainingThisMonth = 0m; PlannedMonthlyEquivalent = 0m
           ExpectedMinimumMonthTotal = spent; PlanningAlertCount = 0; PlanningState = "disconnected"
@@ -72,9 +107,9 @@ module Insights =
 
     let get userId currencyOpt =
         let expenses = Storage.getExpenseHistory userId
-        let planning = CSharpIntegration.view userId currencyOpt
+        let planning = CSharpIntegration.viewOf userId currencyOpt expenses
         let currency = planning.Summary.Currency
-        let result = compute DateTime.UtcNow currency expenses
+        let result = compute (Clock.now userId) currency expenses
         let floor = result.SpentToDate + planning.Summary.RemainingThisMonth
         // The history has no descriptions; read the one row that is shown in full.
         { result with LargestExpense=(result.LargestExpense |> Option.bind (fun e -> Storage.getExpenseById userId e.Id))

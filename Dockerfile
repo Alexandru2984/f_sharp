@@ -3,12 +3,12 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
 COPY src/FinanceAnomalyDetector/FinanceAnomalyDetector.fsproj src/FinanceAnomalyDetector/
-COPY global.json Directory.Build.props ./
+COPY global.json Directory.Build.props Directory.Build.targets ./
 COPY src/FinanceAnomalyDetector/packages.lock.json src/FinanceAnomalyDetector/
-RUN dotnet restore src/FinanceAnomalyDetector/FinanceAnomalyDetector.fsproj
+RUN dotnet restore src/FinanceAnomalyDetector/FinanceAnomalyDetector.fsproj --locked-mode
 
 COPY src/ src/
-RUN dotnet publish src/FinanceAnomalyDetector/FinanceAnomalyDetector.fsproj -c Release -o /app/publish
+RUN dotnet publish src/FinanceAnomalyDetector/FinanceAnomalyDetector.fsproj -c Release --no-restore -o /app/publish
 
 # ---- runtime ----
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime

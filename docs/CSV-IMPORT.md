@@ -29,6 +29,7 @@ does not provide this review/undo workflow.
   decimalSeparator, expenseSign (`positive`/`negative`), defaultCurrency and defaultCategory.
 - GET `/api/imports/{id}`: re-open an owned, unexpired preview. Returns the first 100
   record assessments and totals for the entire file, separately per currency.
+- The chosen columns and formats are remembered per account for files with the same headers, and offered at the next import.
 - POST `/api/imports/{id}/commit`: JSON `{ "skipDuplicates": true }`. Skip is required
   explicitly. The entire valid selection is committed atomically; an identical retry
   returns its receipt and never inserts it again. Invalid/ignored records are not imported.

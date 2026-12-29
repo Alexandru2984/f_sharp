@@ -65,8 +65,8 @@ try:
                 if response.status==200: break
         except OSError: time.sleep(.5)
     else: raise RuntimeError('Health probe failed')
-    with urllib.request.urlopen('http://127.0.0.1:5000/product.js',timeout=3) as response:
-        assert response.status==200 and response.read()==(release/'public/product.js').read_bytes()
+    with urllib.request.urlopen('http://127.0.0.1:5000/js/app.js',timeout=3) as response:
+        assert response.status==200 and response.read()==(release/'public/js/app.js').read_bytes()
     print('Active immutable release:',release.name)
 except BaseException:
     unit.write_bytes(old_unit); env.write_bytes(old_env)

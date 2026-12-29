@@ -49,6 +49,10 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 IPAddressDeny=any
 IPAddressAllow=localhost
 SystemCallArchitectures=native
+# The runtime needs @resources to place its threads.
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
 LimitCORE=0
 TasksMax=64
 MemoryHigh=128M

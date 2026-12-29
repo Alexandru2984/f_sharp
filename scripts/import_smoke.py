@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Real CSV workflow/security probes against fresh synthetic state only."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -85,6 +86,10 @@ def main():
                 assert preview['readyRows']==1 and preview['duplicateRows']==1
                 assert preview['batch']['invalidRows']==1 and preview['batch']['ignoredRows']==1
                 assert 'userId' not in preview['batch']
+                for client,expected in ((owner,options['columns']),(other,None)):
+                    body,h=upload('/inspect',csv,client)
+                    remembered=request('/api/imports/inspect','POST',body,client,h)[0]['remembered']
+                    assert (remembered and remembered['columns'])==expected, 'a column layout is remembered for its owner only'
                 page,_=request('/api/expenses',cookie=owner)
                 assert page['total']==0
                 for suffix,method,data in [('', 'GET',None),('/commit','POST',{'skipDuplicates':False}),('/undo','POST',None)]:
@@ -120,6 +125,14 @@ def main():
                 request('/api/imports/'+pending_id,'DELETE',cookie=owner,expected=404)
                 request('/api/imports/'+pending_id,'DELETE',cookie=other)
                 request('/api/imports/'+pending_id,cookie=other,expected=404)
+                # Several people importing at once wait their turn, and reading the history does not use up the import allowance.
+                _,headers=request('/api/register','POST',{'username':'import_busy','password':'synthetic-import-password'})
+                busy=headers['Set-Cookie'].split(';')[0]
+                body,h=upload('/inspect',large,busy)
+                with ThreadPoolExecutor(8) as pool:
+                    list(pool.map(lambda _: request('/api/imports/inspect','POST',body,busy,h),range(8)))
+                for _ in range(20):
+                    request('/api/imports',cookie=busy)
                 print(f'PASS: {checks} import HTTP checks; real multipart parsing, preview, deduplication, retry, tenant/CSRF isolation, edited-row preservation and upload limits')
             finally:
                 process.terminate()

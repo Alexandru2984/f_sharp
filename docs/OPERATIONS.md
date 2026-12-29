@@ -165,6 +165,18 @@ by their stored timestamps; cleanup resumes when the newer worker is running. Ro
 does not undo committed CSV expenses. Batch undo is a separate, authenticated user action
 that preserves edited rows, not an automatic deployment rollback.
 
+The release with two-step sign-in and planning only adds tables and columns. The same database was run in turn by
+the release of 2026-12-28, the new one and the older one again: sign-in, expenses, budgets, detection and imports kept
+working and the integrity check passed. Two things to know:
+
+- Sessions are now stored on the server, so everybody signs in once more after the update.
+- The older release does not know the second step. While it is active after a rollback, a password alone is enough,
+  also for accounts that turned two-step sign-in on.
+
+The unit filters system calls (`@system-service` without `@privileged`). The .NET runtime needs `@resources`; without it
+the process stops with `Failed to create CoreCLR`. Memory peaked at 77 MB with four visitors walking through every page
+at once under the limits of this unit.
+
 `ops/nginx-finance.conf` records the applied TLS vhost; `finance_nginx.conf` remains a
 portable example. Per-client rate limits use the verified remote address, and nginx
 replaces X-Forwarded-For. Changing a limit-zone key requires a NEW zone name for a graceful

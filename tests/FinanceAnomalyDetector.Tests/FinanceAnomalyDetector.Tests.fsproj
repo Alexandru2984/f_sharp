@@ -8,12 +8,16 @@
   <ItemGroup>
     <Compile Include="TestHelpers.fs" />
     <Compile Include="SecurityTests.fs" />
+    <Compile Include="HistoryGateTests.fs" />
     <Compile Include="ValidationTests.fs" />
     <Compile Include="RecurringTests.fs" />
     <Compile Include="AnomalyRulesTests.fs" />
     <Compile Include="CsvImportTests.fs" />
     <Compile Include="StatsTests.fs" />
     <Compile Include="InsightsTests.fs" />
+    <Compile Include="TotpTests.fs" />
+    <Compile Include="PlanningTests.fs" />
+    <Compile Include="ReviewTests.fs" />
     <Compile Include="CSharpIntegrationTests.fs" />
     <Compile Include="DemoDataTests.fs" />
     <Compile Include="StorageEngineTests.fs" />

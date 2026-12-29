@@ -2,7 +2,7 @@
   "name": "finance-anomaly-detector-checks",
   "private": true,
   "scripts": {
-    "check": "node --check public/app.js && node --check public/product.js && node --check public/ui.js && node --check public/integrations.js && node --check public/imports.js && node --check scripts/browser_smoke.cjs && node --check scripts/browser_import_smoke.cjs && node scripts/check_public.cjs",
+    "check": "node --check scripts/browser_smoke.cjs && node --check scripts/browser_import_smoke.cjs && node --check scripts/render_images.cjs && node scripts/check_public.cjs",
     "test:browser": "node scripts/browser_smoke.cjs",
     "test:imports": "node scripts/browser_import_smoke.cjs"
   },

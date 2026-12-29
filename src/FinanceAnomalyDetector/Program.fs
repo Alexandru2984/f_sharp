@@ -15,102 +15,14 @@ open Microsoft.AspNetCore.DataProtection
 open System.Security.Claims
 
 module Program =
+    open Http
+
     let errorHandler (ex: Exception) (logger: ILogger) =
         logger.LogError(ex, "An unhandled exception has occurred while executing the request.")
         clearResponse >=> setHttpHeader "Cache-Control" "no-store" >=> setStatusCode 500 >=> json {| error = "Internal server error" |}
 
     let authChallenge : HttpHandler =
         setStatusCode 401 >=> json {| error = "Unauthorized" |}
-
-    let getUserId (ctx: HttpContext) =
-        let claim = ctx.User.FindFirst(ClaimTypes.NameIdentifier)
-        if isNull claim then 0 else int claim.Value
-
-    /// Binds the request body as JSON, mapping malformed payloads to a 400
-    /// instead of letting the exception surface as a 500.
-    let tryBindJson<'T> (ctx: HttpContext) =
-        task {
-            try
-                let! dto = ctx.BindJsonAsync<'T>()
-                return if isNull (box dto) then Error "JSON body must be an object" else Ok dto
-            with _ ->
-                return Error "Invalid JSON body"
-        }
-
-    let badRequest (message: string) : HttpHandler =
-        setStatusCode 400 >=> json {| error = message |}
-
-    /// Kicks off anomaly detection in the background after a data change.
-    let scheduleDetection (ctx: HttpContext) =
-        let logger = ctx.GetLogger("AnomalyEngine")
-        AnomalyEngine.triggerBackgroundRun
-            (fun ex -> logger.LogError(ex, "Background anomaly detection failed"))
-            (getUserId ctx)
-
-    let signInUser (ctx: HttpContext) (user: User) =
-        let claims = [|
-            Claim(ClaimTypes.Name, user.Username)
-            Claim(ClaimTypes.NameIdentifier, user.Id.ToString())
-            Claim("session_version", user.SessionVersion)
-        |]
-        let identity = ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme)
-        ctx.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, ClaimsPrincipal(identity))
-
-    /// A valid BCrypt hash verified against when the username doesn't exist,
-    /// so login timing doesn't reveal whether an account is registered.
-    let private dummyPasswordHash =
-        lazy (BCrypt.Net.BCrypt.HashPassword("finance-anomaly-detector-nonexistent-user"))
-
-    let loginHandler : HttpHandler =
-        fun next ctx ->
-            task {
-                match! tryBindJson<LoginRequest> ctx with
-                | Error msg -> return! badRequest msg next ctx
-                | Ok dto when not (Validation.validLogin dto) ->
-                    return! badRequest "Username and password are required and must be within length limits" next ctx
-                | Ok dto ->
-                    match Storage.getUserByUsername dto.Username with
-                    | Some user when BCrypt.Net.BCrypt.Verify(dto.Password, user.PasswordHash) ->
-                        do! signInUser ctx user
-                        return! json {| status = "success" |} next ctx
-                    | Some _ ->
-                        return! (setStatusCode 401 >=> json {| error = "Invalid credentials" |}) next ctx
-                    | None ->
-                        // Spend a comparable bcrypt verify to equalize timing.
-                        BCrypt.Net.BCrypt.Verify(dto.Password, dummyPasswordHash.Value) |> ignore
-                        return! (setStatusCode 401 >=> json {| error = "Invalid credentials" |}) next ctx
-            }
-
-    let registerHandler : HttpHandler =
-        fun next ctx ->
-            task {
-                match! tryBindJson<LoginRequest> ctx with
-                | Error msg -> return! badRequest msg next ctx
-                | Ok dto ->
-                    match Validation.validateRegistration dto.Username dto.Password with
-                    | Error errors ->
-                        return! (setStatusCode 400 >=> json {| errors = errors |}) next ctx
-                    | Ok () ->
-                        match Storage.getUserByUsername dto.Username with
-                        | Some _ ->
-                            return! badRequest "Username already exists" next ctx
-                        | None ->
-                            try
-                                let hash = BCrypt.Net.BCrypt.HashPassword(dto.Password)
-                                let user = Storage.createUser dto.Username hash
-                                do! signInUser ctx user
-                                return! json {| status = "success" |} next ctx
-                            with :? Microsoft.Data.Sqlite.SqliteException ->
-                                // Unique constraint race between the check and the insert.
-                                return! badRequest "Username already exists" next ctx
-            }
-
-    let logoutHandler : HttpHandler =
-        fun next ctx ->
-            task {
-                do! ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme)
-                return! json {| status = "success" |} next ctx
-            }
 
     let getHealth : HttpHandler =
         fun next ctx -> json {| status = "OK" |} next ctx
@@ -120,8 +32,7 @@ module Program =
         | true, d -> Some d
         | _ -> None
 
-    let private currencyParam (ctx: HttpContext) =
-        ctx.TryGetQueryStringValue "currency" |> Option.filter (String.IsNullOrWhiteSpace >> not)
+    let private currencyParam = ReviewApi.currencyParam
 
     let private expenseQuery (ctx: HttpContext) =
         try
@@ -146,7 +57,7 @@ module Program =
                     | true, n when n >= 0m && n <= 100000000m -> n
                     | _ -> invalidArg name "Invalid amount filter")
             let currency = text "currency" 3 |> Option.map (fun c -> c.ToUpperInvariant())
-            if currency |> Option.exists (fun c -> not (System.Text.RegularExpressions.Regex.IsMatch(c, "^[A-Z]{3}$"))) then
+            if currency |> Option.exists (fun c -> not (Validation.isCurrency c)) then
                 invalidArg "currency" "Currency must have three letters"
             let sort = text "sort" 20 |> Option.defaultValue "newest"
             if not (Set.contains sort (set ["newest"; "oldest"; "amount-desc"; "amount-asc"])) then invalidArg "sort" "Invalid sort order"
@@ -166,6 +77,12 @@ module Program =
             match expenseQuery ctx with
             | Ok query -> json (Storage.queryExpenses (getUserId ctx) query) next ctx
             | Error message -> badRequest message next ctx
+
+    let getExpenseHandler (id: int) : HttpHandler =
+        fun next ctx ->
+            match Storage.getExpenseById (getUserId ctx) id with
+            | Some expense -> json expense next ctx
+            | None -> notFound "Expense" next ctx
 
     let putExpenseHandler (id: int) : HttpHandler =
         fun next ctx ->
@@ -227,22 +144,6 @@ module Program =
                 return Some ctx
         }
 
-    /// Bounds the memory of analytics: a request that waits too long gets a clear
-    /// answer instead of exhausting the process.
-    let withAnalyticsGate (handler: HttpHandler) : HttpHandler =
-        fun next ctx -> task {
-            let! acquired = Storage.historyGate.WaitAsync(TimeSpan.FromSeconds 15.0, ctx.RequestAborted)
-            if not acquired then
-                ctx.SetHttpHeader("Retry-After", "5")
-                return! (setStatusCode 503 >=> json {| error = "Analytics are busy. Please retry shortly." |}) next ctx
-            else
-                try return! handler next ctx
-                finally Storage.historyGate.Release() |> ignore
-        }
-
-    let conflict (message: string) : HttpHandler =
-        setStatusCode 409 >=> json {| error = message |}
-
     let getRecurringHandler : HttpHandler =
         fun next ctx ->
             let currency = currencyParam ctx
@@ -257,8 +158,8 @@ module Program =
             let month =
                 match ctx.TryGetQueryStringValue "month" with
                 | Some m when not (String.IsNullOrWhiteSpace m) -> m
-                | _ -> DateTime.UtcNow.ToString("yyyy-MM")
-            if System.Text.RegularExpressions.Regex.IsMatch(month, @"^\d{4}-(0[1-9]|1[0-2])$") then
+                | _ -> (Clock.now (getUserId ctx)).ToString("yyyy-MM")
+            if System.Text.RegularExpressions.Regex.IsMatch(month, @"\A[0-9]{4}-(0[1-9]|1[0-2])\z") then
                 json (Stats.getMonthlyReport (getUserId ctx) month (currencyParam ctx)) next ctx
             else
                 badRequest "month must have the format yyyy-MM" next ctx
@@ -272,14 +173,16 @@ module Program =
                 (setStatusCode 404 >=> json {| error = "Budget not found" |}) next ctx
 
     let loadDemoDataHandler : HttpHandler =
-        fun next ctx ->
+        fun next ctx -> task {
             let userId = getUserId ctx
-            let expenses = DemoData.generate userId DateTime.UtcNow
-            match Storage.seedDemo userId expenses DemoData.budgets with
-            | None -> (setStatusCode 409 >=> json {| error = "Demo data can only be loaded into an empty account" |}) next ctx
+            match DemoData.load userId with
+            | None -> return! (setStatusCode 409 >=> json {| error = "Demo data can only be loaded into an empty account" |}) next ctx
             | Some inserted ->
-                let anomalies = AnomalyEngine.runAll userId
-                json {| expenses = inserted; budgets = List.length DemoData.budgets; anomalies = anomalies |} next ctx
+                match! AnomalyEngine.tryRunAll analyticsWait ctx.RequestAborted userId with
+                | None -> scheduleDetection ctx
+                | Some _ -> ()
+                return! json {| expenses = inserted; budgets = List.length DemoData.budgets; anomalies = Storage.getOpenAnomalyExpenseIds userId |> List.length |} next ctx
+        }
 
     let getCSharpHandler : HttpHandler =
         fun next ctx -> json (CSharpIntegration.view (getUserId ctx) (currencyParam ctx)) next ctx
@@ -310,32 +213,6 @@ module Program =
         fun next ctx ->
             if Storage.dismissIntegrationPriceAlert (getUserId ctx) sourceId then json {| status="success" |} next ctx
             else (setStatusCode 404 >=> json {| error="Alert not found" |}) next ctx
-
-    let changePasswordHandler : HttpHandler =
-        fun next ctx ->
-            task {
-                match! tryBindJson<ChangePasswordRequest> ctx with
-                | Error msg -> return! badRequest msg next ctx
-                | Ok dto ->
-                    match Storage.getUserById (getUserId ctx) with
-                    | Some user when not (String.IsNullOrEmpty dto.OldPassword) && dto.OldPassword.Length <= 128 && BCrypt.Net.BCrypt.Verify(dto.OldPassword, user.PasswordHash) ->
-                        match Validation.validatePassword dto.NewPassword with
-                        | Error errors ->
-                            return! (setStatusCode 400 >=> json {| errors = errors |}) next ctx
-                        | Ok () ->
-                            Storage.updatePassword user.Id (BCrypt.Net.BCrypt.HashPassword(dto.NewPassword)) |> ignore
-                            do! signInUser ctx (Storage.getUserById user.Id).Value
-                            return! json {| status = "success" |} next ctx
-                    | _ ->
-                        return! (setStatusCode 400 >=> json {| error = "Current password is incorrect" |}) next ctx
-            }
-        
-    let revokeSessionsHandler : HttpHandler =
-        fun next ctx -> task {
-            Storage.revokeSessions (getUserId ctx) |> ignore
-            do! ctx.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme)
-            return! json {| status = "success" |} next ctx
-        }
 
     let postExpenseHandler : HttpHandler =
         fun next ctx ->
@@ -384,15 +261,26 @@ module Program =
                             return! badRequest "Could not parse the CSV file; check the header row and delimiters" next ctx
             }
 
-    let getAnomaliesHandler : HttpHandler =
-        fun next ctx -> json (Storage.getAnomalies (getUserId ctx)) next ctx
-
     // Bound simultaneous CSV parsing/commits independently of per-user throttling.
     let private importGate = new System.Threading.SemaphoreSlim(2,2)
 
+    /// Receives the whole upload before a place is taken: a client that sends
+    /// its file slowly must not hold up everybody else's import.
+    let readUpload : HttpHandler =
+        fun next ctx -> task {
+            if ctx.Request.HasFormContentType then
+                try
+                    let! _ = ctx.Request.ReadFormAsync ctx.RequestAborted
+                    return! next ctx
+                with
+                | :? InvalidDataException -> return! badRequest "Malformed or oversized multipart upload." next ctx
+                | :? BadHttpRequestException as ex -> return! failWith ex.StatusCode "The upload exceeds request limits or is malformed." next ctx
+            else return! next ctx
+        }
+
     let withImportGate (handler: HttpHandler) : HttpHandler =
         fun next ctx -> task {
-            let! acquired = importGate.WaitAsync(0,ctx.RequestAborted)
+            let! acquired = importGate.WaitAsync(analyticsWait, ctx.RequestAborted)
             if not acquired then
                 return! (setStatusCode 429 >=> json {|error="Import processing is busy. Please retry shortly."|}) next ctx
             else
@@ -413,7 +301,11 @@ module Program =
                     use reader = new StreamReader(stream, System.Text.UTF8Encoding(false,true), false)
                     if not preview then
                         let delimiter = if form.ContainsKey("delimiter") then form["delimiter"].ToString() else "auto"
-                        return! json (BankCsv.inspect delimiter reader) next ctx
+                        let found = BankCsv.inspect delimiter reader
+                        let remembered =
+                            Planning.importProfile (getUserId ctx) (Planning.importSignature found.Headers)
+                            |> Option.map System.Text.Json.JsonSerializer.Deserialize<CsvOptions>
+                        return! json {| headers=found.Headers; sample=found.Sample; totalRows=found.TotalRows; delimiter=found.Delimiter; remembered=remembered |} next ctx
                     else
                         let raw = form["options"].ToString()
                         if raw.Length>8192 then return! badRequest "CSV options are too large." next ctx
@@ -421,15 +313,16 @@ module Program =
                             let options = System.Text.Json.JsonSerializer.Deserialize<CsvOptions>(raw, System.Text.Json.JsonSerializerOptions(PropertyNameCaseInsensitive=true))
                             let parsed = BankCsv.parse options reader
                             match ImportWorkflow.createPreview (getUserId ctx) file.FileName parsed with
-                            | Ok result -> return! json result next ctx
+                            | Ok result ->
+                                // The same bank uses the same columns next month.
+                                Planning.rememberImport (getUserId ctx) (Planning.importSignature parsed.Headers) (System.Text.Json.JsonSerializer.Serialize options)
+                                return! json result next ctx
                             | Error (code,message) -> return! (setStatusCode code >=> json {|error=message|}) next ctx
             with
             | :? System.Text.DecoderFallbackException -> return! badRequest "The file must use UTF-8 encoding." next ctx
             | :? System.Text.Json.JsonException -> return! badRequest "Column mapping and import options must be valid JSON." next ctx
             | :? CsvHelper.CsvHelperException -> return! badRequest "The CSV could not be read. Check quoting, delimiters and the 2,048-character field limit." next ctx
             | :? ArgumentException as ex -> return! badRequest ex.Message next ctx
-            | :? InvalidDataException -> return! badRequest "Malformed or oversized multipart upload." next ctx
-            | :? BadHttpRequestException as ex -> return! (setStatusCode ex.StatusCode >=> json {|error="The upload exceeds request limits or is malformed."|}) next ctx
     })
 
     let importPreviewHandler id : HttpHandler =
@@ -463,9 +356,11 @@ module Program =
             else (setStatusCode 404 >=> json {|error="Pending import not found."|}) next ctx
         
     let runAnomaliesHandler : HttpHandler =
-        fun next ctx ->
-            let count = AnomalyEngine.runAll (getUserId ctx)
-            json {| detected = count; message = sprintf "Anomaly detection completed. Found %d anomalies." count |} next ctx
+        fun next ctx -> task {
+            match! AnomalyEngine.tryRunAll analyticsWait ctx.RequestAborted (getUserId ctx) with
+            | None -> return! analyticsBusy next ctx
+            | Some count -> return! json {| detected = count; message = sprintf "Anomaly detection completed. Found %d anomalies." count |} next ctx
+        }
             
     let patchAnomalyHandler (id: int) : HttpHandler =
         fun next ctx ->
@@ -500,11 +395,11 @@ module Program =
                 match! tryBindJson<Budget> ctx with
                 | Error msg -> return! badRequest msg next ctx
                 | Ok dto ->
-                    if not (Validation.isValidString 100 dto.Category) then
+                    if not (Validation.isValidString 100 dto.Category && Validation.isSingleLine dto.Category) then
                         return! badRequest "Category is required and max 100 chars." next ctx
                     elif not (Validation.isValidAmount dto.LimitAmount) then
                         return! badRequest "Limit must be between 0 and 100,000,000." next ctx
-                    elif isNull dto.Currency || not (System.Text.RegularExpressions.Regex.IsMatch(dto.Currency, "^[A-Za-z]{3}$")) then
+                    elif not (Validation.isCurrency dto.Currency) then
                         return! badRequest "A three-letter currency is required." next ctx
                     else
                         if Storage.setBudget (getUserId ctx) (dto.Category.Trim()) (dto.Currency.ToUpperInvariant()) dto.LimitAmount then
@@ -520,7 +415,19 @@ module Program =
                 routef "/api/imports/%s" importPreviewHandler
                 route "/api/expenses" >=> getExpensesHandler
                 route "/api/expenses/export" >=> exportCsvHandler
-                route "/api/anomalies" >=> getAnomaliesHandler
+                routef "/api/expenses/%i" getExpenseHandler
+                route "/api/anomalies" >=> ReviewApi.anomalies
+                route "/api/detection" >=> ReviewApi.detection
+                route "/api/overview" >=> ReviewApi.overview
+                route "/api/cashflow" >=> ReviewApi.cashflow
+                route "/api/merchants" >=> ReviewApi.merchants
+                route "/api/merchants/detail" >=> ReviewApi.merchant
+                route "/api/recurring/calendar.ics" >=> ReviewApi.calendar
+                route "/api/budgets/suggestions" >=> ReviewApi.budgetSuggestions
+                route "/api/reports/yearly" >=> ReviewApi.yearly
+                route "/api/incomes" >=> PlanningApi.incomes
+                route "/api/goals" >=> PlanningApi.goals
+                route "/api/rules" >=> PlanningApi.rules
                 route "/api/recurring" >=> withAnalyticsGate getRecurringHandler
                 route "/api/insights" >=> withAnalyticsGate getInsightsHandler
                 route "/api/integrations/csharp" >=> withAnalyticsGate getCSharpHandler
@@ -530,46 +437,96 @@ module Program =
                 route "/api/trends" >=> withAnalyticsGate getTrendsHandler
                 route "/api/budgets" >=> withAnalyticsGate getBudgetsHandler
                 route "/api/reports/monthly" >=> withAnalyticsGate getMonthlyReportHandler
-                route "/api/me" >=> fun next ctx -> json {| username = ctx.User.Identity.Name |} next ctx
+                route "/api/me" >=> AccountApi.meHandler
+                route "/api/account/sessions" >=> AccountApi.sessionsHandler
+                route "/api/account/export" >=> AccountApi.exportHandler
             ]
             POST >=> choose [
-                route "/api/imports/inspect" >=> bankCsvHandler false
-                route "/api/imports/preview" >=> bankCsvHandler true
+                route "/api/imports/inspect" >=> readUpload >=> bankCsvHandler false
+                route "/api/imports/preview" >=> readUpload >=> bankCsvHandler true
                 routef "/api/imports/%s/commit" commitImportHandler
                 routef "/api/imports/%s/undo" undoImportHandler
                 route "/api/expenses" >=> postExpenseHandler
-                route "/api/expenses/import-csv" >=> importCsvHandler
+                route "/api/expenses/import-csv" >=> readUpload >=> withImportGate importCsvHandler
+                route "/api/expenses/bulk" >=> ReviewApi.bulk
+                route "/api/categories/rename" >=> ReviewApi.renameCategory
                 route "/api/anomalies/run" >=> runAnomaliesHandler
+                route "/api/anomalies/resolve-all" >=> ReviewApi.resolveAll
+                routef "/api/anomalies/%i/mute" ReviewApi.mute
+                route "/api/detection/preview" >=> ReviewApi.previewDetection
+                route "/api/incomes" >=> PlanningApi.addIncome
+                route "/api/goals" >=> PlanningApi.addGoal
+                routef "/api/goals/%i/entries" PlanningApi.addGoalEntry
+                route "/api/rules" >=> PlanningApi.addRule
+                routef "/api/rules/%i/apply" PlanningApi.applyRule
                 route "/api/budgets" >=> postBudgetHandler
                 route "/api/demo-data" >=> loadDemoDataHandler
-                route "/api/account/change-password" >=> changePasswordHandler
-                route "/api/account/revoke-sessions" >=> revokeSessionsHandler
+                route "/api/account/change-password" >=> AccountApi.changePasswordHandler
+                route "/api/account/revoke-sessions" >=> AccountApi.revokeSessionsHandler
+                route "/api/account/second-step/start" >=> AccountApi.startTotpHandler
+                route "/api/account/second-step/enable" >=> AccountApi.enableTotpHandler
+                route "/api/account/second-step/disable" >=> AccountApi.disableTotpHandler
+                route "/api/account/recovery-codes" >=> AccountApi.recoveryCodesHandler
+                route "/api/account/claim" >=> AccountApi.claimHandler
+                route "/api/account/clear" >=> AccountApi.clearRecordsHandler
+                route "/api/account/delete" >=> AccountApi.deleteAccountHandler
                 route "/api/integrations/csharp/connect" >=> connectCSharpHandler
                 route "/api/integrations/csharp/sync" >=> synchronizeCSharp None
             ]
             PUT >=> choose [
                 routef "/api/expenses/%i" putExpenseHandler
+                routef "/api/incomes/%i" PlanningApi.updateIncome
+                routef "/api/goals/%i" PlanningApi.updateGoal
+                route "/api/detection" >=> ReviewApi.saveDetection
+                route "/api/preferences" >=> PlanningApi.savePreferences
             ]
             DELETE >=> choose [
                 routef "/api/imports/%s" discardImportHandler
                 route "/api/integrations/csharp" >=> disconnectCSharpHandler
                 routef "/api/integrations/csharp/alerts/%s" dismissCSharpPriceHandler
                 routef "/api/expenses/%i" deleteExpenseHandler
+                routef "/api/account/sessions/%s" AccountApi.endSessionHandler
                 routef "/api/budgets/%s" deleteBudgetHandler
+                routef "/api/incomes/%i" PlanningApi.deleteIncome
+                routef "/api/goals/%i/entries/%i" PlanningApi.deleteGoalEntry
+                routef "/api/goals/%i" PlanningApi.deleteGoal
+                routef "/api/rules/%i" PlanningApi.deleteRule
+                routef "/api/detection/mutes/%i" ReviewApi.unmute
             ]
             PATCH >=> choose [
                 routef "/api/anomalies/%i/resolve" patchAnomalyHandler
+                routef "/api/anomalies/%i/reopen" ReviewApi.reopen
             ]
         ]
+
+    type PublicFiles = { Directory : string }
 
     let webApp =
         choose [
             GET >=> route "/health" >=> getHealth
-            POST >=> route "/api/login" >=> loginHandler
-            POST >=> route "/api/register" >=> registerHandler
-            POST >=> route "/api/logout" >=> logoutHandler
-            apiRoutes
+            POST >=> route "/api/login" >=> AccountApi.loginHandler
+            POST >=> route "/api/register" >=> AccountApi.registerHandler
+            POST >=> route "/api/logout" >=> AccountApi.logoutHandler
+            POST >=> route "/api/recover" >=> AccountApi.recoverHandler
+            POST >=> route "/api/guest" >=> AccountApi.guestHandler
+            GET >=> route "/api/playground" >=> ReviewApi.playground
+            POST >=> route "/api/playground" >=> ReviewApi.playgroundCheck
+            routeStartsWith "/api/" >=> choose [ apiRoutes; notFound "Endpoint" ]
+            GET >=> setStatusCode 404 >=> (fun next ctx ->
+                let publicDir = ctx.RequestServices.GetRequiredService<PublicFiles>().Directory
+                htmlFile (Path.Combine(publicDir, "404.html")) next ctx)
+            notFound "Page"
         ]
+
+    /// Everything is served from this host and nothing inline runs. Markup can
+    /// only be created through the one escaping policy in core.js.
+    let private contentSecurityPolicy =
+        "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; "
+        + "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types finance"
+
+    let private pages =
+        Map [ "/", "/index.html"; "/app", "/app.html"; "/docs", "/docs.html"; "/how-it-works", "/how-it-works.html"; "/privacy", "/privacy.html"
+              "/.well-known/security.txt", "/security.txt" ]
 
     /// Reads an environment variable with a fallback default.
     let envOr (name: string) (fallback: string) =
@@ -600,6 +557,9 @@ module Program =
         match Int32.TryParse(envOr "MAX_EXPENSES_PER_USER" (string Storage.maxExpensesPerUser)) with
         | true, limit when limit > 0 -> Storage.maxExpensesPerUser <- limit
         | _ -> invalidArg "MAX_EXPENSES_PER_USER" "Expected a positive number"
+        match Int64.TryParse(envOr "MAX_DATABASE_MB" "4096") with
+        | true, limit when limit > 0L && limit <= 1048576L -> Storage.maxDatabaseBytes <- limit * 1024L * 1024L
+        | _ -> invalidArg "MAX_DATABASE_MB" "Expected a number of megabytes between 1 and 1048576"
 
         // Hosts permitted as the Origin/Referer of state-changing requests
         // (CSRF defense). Empty -> only the request's own Host is accepted.
@@ -627,6 +587,7 @@ module Program =
         ) |> ignore
 
         builder.Services.AddGiraffe() |> ignore
+        builder.Services.AddSingleton<PublicFiles>({ Directory = publicDir }) |> ignore
 
         builder.Services.AddDataProtection()
             .SetApplicationName("FinanceAnomalyDetector")
@@ -654,11 +615,11 @@ module Program =
                                     Window = window,
                                     QueueLimit = 0))
                     let fixedWindow = limited (TimeSpan.FromMinutes 1.0)
-                    if path = "/api/register" then
-                        limited (TimeSpan.FromHours 1.0) ("register:" + ip) 10
-                    elif path = "/api/login" then
+                    if path = "/api/register" || path = "/api/guest" then
+                        limited (TimeSpan.FromHours 1.0) (path + ":" + ip) 10
+                    elif path = "/api/login" || path = "/api/recover" then
                         fixedWindow ("auth:" + ip) 10
-                    elif path.StartsWith("/api/imports") || path.StartsWith("/api/integrations/csharp") || path = "/api/account/change-password" || path = "/api/account/revoke-sessions" || path = "/api/anomalies/run" || path = "/api/demo-data" || path = "/api/expenses/import-csv" then
+                    elif (not (HttpMethods.IsGet ctx.Request.Method) && (path.StartsWith("/api/imports") || path.StartsWith("/api/integrations/csharp") || path.StartsWith("/api/account/"))) || path = "/api/account/export" || path = "/api/anomalies/run" || path = "/api/demo-data" || path = "/api/expenses/import-csv" then
                         fixedWindow ("heavy:" + principalId) 15
                     elif path.StartsWith("/api/") then
                         fixedWindow ("api:" + principalId) 240
@@ -674,18 +635,7 @@ module Program =
                    // __Host- prefix pins the cookie to this host over HTTPS with
                    // Path=/ and no Domain, blocking sibling-subdomain injection.
                    options.Events.OnValidatePrincipal <- fun context -> task {
-                       let principal = context.Principal
-                       let idClaim = principal.FindFirst(ClaimTypes.NameIdentifier)
-                       let stampClaim = principal.FindFirst("session_version")
-                       let valid =
-                           if isNull idClaim || isNull stampClaim then false
-                           else
-                               match Int32.TryParse idClaim.Value with
-                               | true, id ->
-                                   match Storage.getUserById id with
-                                   | Some user -> user.SessionVersion = stampClaim.Value
-                                   | None -> false
-                               | _ -> false
+                       let valid = AccountApi.principalIsValid context.Principal
                        if not valid then
                            context.RejectPrincipal()
                            do! context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme)
@@ -717,11 +667,13 @@ module Program =
         // Headers precede auth/rate limiting/CSRF so error responses are protected too.
         app.Use(fun (ctx: HttpContext) (next: RequestDelegate) -> (task {
             let headers = ctx.Response.Headers
-            headers.ContentSecurityPolicy <- "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+            headers.ContentSecurityPolicy <- contentSecurityPolicy
             headers["X-Content-Type-Options"] <- "nosniff"
             headers["Referrer-Policy"] <- "strict-origin-when-cross-origin"
             headers["X-Frame-Options"] <- "DENY"
-            headers["Permissions-Policy"] <- "geolocation=(), microphone=(), camera=()"
+            headers["Permissions-Policy"] <- "geolocation=(), microphone=(), camera=(), payment=(), usb=()"
+            headers["Cross-Origin-Opener-Policy"] <- "same-origin"
+            headers["Cross-Origin-Resource-Policy"] <- "same-origin"
             if ctx.Request.Path.StartsWithSegments(PathString "/api") then
                 headers.CacheControl <- "no-store"
                 headers.Pragma <- "no-cache"
@@ -736,8 +688,9 @@ module Program =
         // the CSRF guard sees the authenticated context.
         app.UseAuthentication() |> ignore
         app.UseAuthorization() |> ignore
-        app.UseRateLimiter() |> ignore
 
+        // Before the limiter: a hostile page must not be able to use up the sign-in
+        // allowance of the visitor whose browser it controls.
         // CSRF defense-in-depth: reject state-changing /api requests whose
         // Origin/Referer isn't same-origin (SameSite=Strict cookies alone don't
         // cover sibling subdomains under the shared parent domain).
@@ -751,26 +704,14 @@ module Program =
                     return! next.Invoke(ctx)
             } :> System.Threading.Tasks.Task
         ) |> ignore
+        app.UseRateLimiter() |> ignore
 
-        // Map friendly routes to static documents before the static file middleware
-        // runs, and attach a strict CSP (all scripts and styles are self-hosted).
-        app.Use(fun (context: HttpContext) (next: RequestDelegate) ->
-            task {
-                if context.Request.Path.Value = "/" then
-                    context.Request.Path <- PathString("/index.html")
-                if context.Request.Path.Value = "/docs" then
-                    context.Request.Path <- PathString("/docs.html")
-                let headers = context.Response.Headers
-                headers.ContentSecurityPolicy <-
-                    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
-                // Present regardless of the proxy in front, so security doesn't
-                // depend on a particular nginx vhost's add_header block.
-                headers["X-Content-Type-Options"] <- "nosniff"
-                headers["Referrer-Policy"] <- "strict-origin-when-cross-origin"
-                headers["X-Frame-Options"] <- "DENY"
-                return! next.Invoke(context)
-            } :> System.Threading.Tasks.Task
-        ) |> ignore
+        // Readable addresses for the static pages.
+        app.Use(fun (ctx: HttpContext) (next: RequestDelegate) ->
+            match pages |> Map.tryFind ctx.Request.Path.Value with
+            | Some file when HttpMethods.IsGet ctx.Request.Method || HttpMethods.IsHead ctx.Request.Method -> ctx.Request.Path <- PathString file
+            | _ -> ()
+            next.Invoke ctx) |> ignore
 
         let staticFileOptions = Microsoft.AspNetCore.Builder.StaticFileOptions()
         staticFileOptions.FileProvider <- new Microsoft.Extensions.FileProviders.PhysicalFileProvider(publicDir)
@@ -781,7 +722,8 @@ module Program =
         contentTypes.Mappings[".yml"] <- "application/yaml"
         staticFileOptions.ContentTypeProvider <- contentTypes
         staticFileOptions.OnPrepareResponse <- fun context ->
-            context.Context.Response.Headers.CacheControl <- "no-cache"
+            let font = context.File.Name.EndsWith(".woff2", StringComparison.Ordinal)
+            context.Context.Response.Headers.CacheControl <- if font then "public, max-age=31536000, immutable" else "no-cache"
         app.UseStaticFiles(staticFileOptions) |> ignore
 
         app.UseGiraffe(webApp)

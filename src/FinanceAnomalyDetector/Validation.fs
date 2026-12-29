@@ -4,7 +4,7 @@ open System
 open System.Text.RegularExpressions
 
 module Validation =
-    let private usernameRegex = Regex(@"^[a-zA-Z0-9._-]{3,50}$", RegexOptions.Compiled)
+    let private usernameRegex = Regex(@"\A[a-zA-Z0-9._-]{3,50}\z", RegexOptions.Compiled)
 
     [<Literal>]
     let MinPasswordLength = 12
@@ -23,12 +23,36 @@ module Validation =
         not (isNull dto.Username) && dto.Username.Length <= 50
         && not (String.IsNullOrEmpty dto.Password) && dto.Password.Length <= 128
 
+    let private commonBases =
+        set [ "password"; "passwordpassword"; "qwerty"; "qwertyuiop"; "administrator"; "letmein"; "letmeinplease"
+              "welcome"; "iloveyou"; "changeme"; "changemeplease"; "parola"; "parolamea"; "financeanomalydetector" ]
+    let private sequences = [ "01234567890123456789"; "abcdefghijklmnopqrstuvwxyz"; "qwertyuiopasdfghjklzxcvbnm" ]
+
+    /// Length is what matters most; this only refuses what guessing tools try first.
+    let validateNewPassword (username: string) (password: string) =
+        match validatePassword password with
+        | Error errors -> Error errors
+        | Ok () ->
+            let lower = password.ToLowerInvariant()
+            let letters = String.filter Char.IsLetter lower
+            if (Seq.distinct lower |> Seq.length) < 5
+               || commonBases.Contains letters
+               || sequences |> List.exists (fun s -> s.Contains lower)
+               || (not (String.IsNullOrEmpty username) && username.Length >= 4 && lower.Contains(username.ToLowerInvariant())) then
+                Error [ "This password is easy to guess. Use a few unrelated words, without your username." ]
+            else Ok ()
+
+    let isCurrency (value: string) = not (isNull value) && Regex.IsMatch(value, @"\A[a-zA-Z]{3}\z")
+
+    /// Line breaks, NUL and other control characters never belong in a name.
+    let isSingleLine (value: string) = isNull value || not (value |> Seq.exists Char.IsControl)
+
     let validateRegistration (username: string) (password: string) =
         let usernameErrors = [
             if isNull username || not (usernameRegex.IsMatch(username)) then
                 yield "Username must be 3-50 characters using only letters, digits, dot, underscore or dash."
         ]
-        let passwordErrors = match validatePassword password with Ok () -> [] | Error errs -> errs
+        let passwordErrors = match validateNewPassword username password with Ok () -> [] | Error errs -> errs
         match usernameErrors @ passwordErrors with
         | [] -> Ok ()
         | errors -> Error errors
@@ -42,7 +66,8 @@ module Validation =
     let validateExpense (dto: ExpenseDto) =
         let errors = [
             if not (isValidAmount dto.Amount) then yield "Amount must be greater than 0 and less than 100,000,000."
-            if isNull dto.Currency || not (Regex.IsMatch(dto.Currency.Trim(), "^[a-zA-Z]{3}$")) then yield "Currency must be a three-letter code (e.g. RON, EUR, USD)."
+            if isNull dto.Currency || not (isCurrency (dto.Currency.Trim())) then yield "Currency must be a three-letter code (e.g. RON, EUR, USD)."
+            if not (isSingleLine dto.Category && isSingleLine dto.Merchant) then yield "Category and merchant must not contain control characters."
             if not (isValidString 100 dto.Category) then yield "Category is required and max 100 chars."
             if not (isValidString 200 dto.Merchant) then yield "Merchant is required and max 200 chars."
             if not (isNull dto.Description) && dto.Description.Length > 500 then yield "Description max 500 chars."

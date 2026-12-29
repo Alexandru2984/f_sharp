@@ -57,7 +57,7 @@ module CSharpIntegration =
                 | true, id when id <> Guid.Empty
                     && not (String.IsNullOrWhiteSpace s.Name) && s.Name.Length <= 100
                     && s.Cost >= 0m && s.Cost <= 1000000m
-                    && not (isNull s.Currency) && System.Text.RegularExpressions.Regex.IsMatch(s.Currency, "^[A-Za-z]{3}$")
+                    && not (isNull s.Currency) && System.Text.RegularExpressions.Regex.IsMatch(s.Currency, @"\A[A-Za-z]{3}\z")
                     && (s.BillingPeriod = "Monthly" || s.BillingPeriod = "Yearly")
                     && s.NextBillingDate.Year >= 1900 && s.NextBillingDate.Year <= 2100
                     && (isNull s.Category || s.Category.Length <= 100)
@@ -123,23 +123,27 @@ module CSharpIntegration =
           Upcoming=upcoming |> List.filter(fun p -> p.DueDate<=first.AddDays(30.0))
           Alerts=priceAlerts@overdue@dueSoon; ActiveCount=active.Length }
 
-    let private resolveCurrency currencyOpt (subscriptions: PlannedSubscription list) (expenses: Expense list) =
+    let private resolveCurrency userId currencyOpt (subscriptions: PlannedSubscription list) (expenses: Expense list) =
         currencyOpt |> Option.defaultWith(fun () ->
+          match (Storage.getPreferences userId).Currency with
+          | preferred when preferred <> "" -> preferred
+          | _ ->
             let currencies = if expenses.IsEmpty then subscriptions |> List.filter(fun s -> s.IsActive) |> List.map(fun s -> s.Currency) else expenses |> List.map(fun e -> e.Currency)
             if currencies.IsEmpty then "USD" else currencies |> List.countBy id |> List.sortBy(fun (c,n) -> -n,c) |> List.head |> fst)
 
-    let view userId currencyOpt =
+    let viewOf userId currencyOpt (expenses: Expense list) =
         let subscriptions = Storage.getPlannedSubscriptions userId
-        let expenses = Storage.getExpenseHistory userId
         let connection = Storage.getCSharpConnection userId
-        let currency = resolveCurrency currencyOpt subscriptions expenses
+        let currency = resolveCurrency userId currencyOpt subscriptions expenses
         let state = connection |> Option.map(fun c -> if c.TokenExpiresAt<=DateTime.UtcNow then "token-expired" else c.Status) |> Option.defaultValue "disconnected"
         { Connection={ Available=enabled(); Connected=connection.IsSome; State=state
                        LastSyncedAt=connection |> Option.map(fun c -> DateTime.SpecifyKind(c.LastSyncedAt,DateTimeKind.Utc))
                        TokenExpiresAt=connection |> Option.map(fun c -> DateTime.SpecifyKind(c.TokenExpiresAt,DateTimeKind.Utc))
                        SubscriptionCount=subscriptions.Length }
-          Summary=compute DateTime.UtcNow currency subscriptions (Storage.getIntegrationPriceAlerts userId) expenses
+          Summary=compute (Clock.now userId) currency subscriptions (Storage.getIntegrationPriceAlerts userId) expenses
           Subscriptions=subscriptions }
+
+    let view userId currencyOpt = viewOf userId currencyOpt (Storage.getExpenseHistory userId)
 
     let createHttpClient () =
         let handler = new SocketsHttpHandler(UseProxy=false,UseCookies=false,AllowAutoRedirect=false,MaxConnectionsPerServer=2,ConnectTimeout=TimeSpan.FromSeconds(3.0),PooledConnectionLifetime=TimeSpan.FromMinutes(5.0))

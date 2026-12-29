@@ -166,8 +166,11 @@ module Stats =
     // `currencyOpt` comes from the ?currency= query param; the user's most
     // used currency is the default.
 
-    let private resolveCurrency (currencyOpt: string option) (expenses: Expense list) =
-        currencyOpt |> Option.defaultValue (dominantCurrency expenses)
+    let resolveCurrency userId (currencyOpt: string option) (expenses: Expense list) =
+        match currencyOpt, (Storage.getPreferences userId).Currency with
+        | Some currency, _ -> currency
+        | None, "" -> dominantCurrency expenses
+        | None, preferred -> preferred
 
     let private inCurrency currency (expenses: Expense list) =
         expenses |> List.filter (fun e -> e.Currency = currency)
@@ -177,21 +180,21 @@ module Stats =
 
     let getDashboardStats userId currencyOpt =
         let expenses = Storage.getExpenseHistory userId
-        computeDashboardStats DateTime.UtcNow (resolveCurrency currencyOpt expenses) expenses (Storage.getOpenAnomalyExpenseIds userId)
+        computeDashboardStats (Clock.now userId) (resolveCurrency userId currencyOpt expenses) expenses (Storage.getOpenAnomalyExpenseIds userId)
 
     let getCategoryBreakdown userId currencyOpt =
         let expenses = Storage.getExpenseHistory userId
-        computeCategoryBreakdown (inCurrency (resolveCurrency currencyOpt expenses) expenses)
+        computeCategoryBreakdown (inCurrency (resolveCurrency userId currencyOpt expenses) expenses)
 
     let getMonthlyTrends userId currencyOpt =
         let expenses = Storage.getExpenseHistory userId
-        computeMonthlyTrends (inCurrency (resolveCurrency currencyOpt expenses) expenses)
+        computeMonthlyTrends (inCurrency (resolveCurrency userId currencyOpt expenses) expenses)
 
     let getBudgetStatus userId currencyOpt =
         let expenses = Storage.getExpenseHistory userId
-        let currency = resolveCurrency currencyOpt expenses
-        computeBudgetStatus DateTime.UtcNow (Storage.getBudgets userId |> List.filter (fun b -> b.Currency = currency)) (inCurrency currency expenses)
+        let currency = resolveCurrency userId currencyOpt expenses
+        computeBudgetStatus (Clock.now userId) (Storage.getBudgets userId |> List.filter (fun b -> b.Currency = currency)) (inCurrency currency expenses)
 
     let getMonthlyReport userId (month: string) currencyOpt =
         let expenses = Storage.getExpenseHistory userId
-        computeMonthlyReport month (resolveCurrency currencyOpt expenses) expenses (Storage.getOpenAnomalyExpenseIds userId)
+        computeMonthlyReport month (resolveCurrency userId currencyOpt expenses) expenses (Storage.getOpenAnomalyExpenseIds userId)

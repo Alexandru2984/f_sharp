@@ -1,56 +1,137 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Finance Anomaly Detector · Expense tracking and spending insights</title>
-    <meta name="description" content="Track expenses, plan monthly budgets and find unusual charges. Understand recurring payments and spending trends with a private personal finance dashboard.">
-    <link rel="canonical" href="https://f.micutu.com/">
-    <meta name="robots" content="index, follow">
-    <meta property="og:type" content="website">
-    <meta property="og:site_name" content="Finance Anomaly Detector">
-    <meta property="og:title" content="Know your spending. Spot the unexpected.">
-    <meta property="og:description" content="Expense tracking, budgets, recurring payments and spending forecasts in one personal workspace.">
-    <meta property="og:url" content="https://f.micutu.com/">
-    <meta name="twitter:card" content="summary">
-    <meta name="theme-color" content="#0e111a">
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-    <link rel="manifest" href="/manifest.json">
-    <link rel="stylesheet" href="/styles.css">
-    <script src="/vendor/chart.umd.min.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Finance Anomaly Detector: find odd charges on your bank statement</title>
+<meta name="description" content="Import a bank CSV and eight checks mark price rises, double charges and amounts that do not fit your habits. With budgets, goals and reports. No bank login.">
+<link rel="canonical" href="https://f.micutu.com/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Finance Anomaly Detector">
+<meta property="og:title" content="Your bank statement, checked line by line">
+<meta property="og:description" content="Import a CSV and see which charges do not fit: price rises, double charges, unusual amounts. Try it with sample data, no account needed.">
+<meta property="og:url" content="https://f.micutu.com/">
+<meta property="og:image" content="https://f.micutu.com/images/share.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A bank statement with one charge of 389.00 marked in yellow">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffe45c">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/images/icon-180.png">
+<link rel="manifest" href="/manifest.json">
+<link rel="preload" href="/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/site.css">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebApplication", "name": "Finance Anomaly Detector", "url": "https://f.micutu.com/", "image": "https://f.micutu.com/images/share.png", "description": "Checks bank statements line by line and marks charges that do not fit your habits. Includes budgets, savings goals and reports.", "applicationCategory": "FinanceApplication", "operatingSystem": "Any", "browserRequirements": "Requires JavaScript", "inLanguage": "en", "isAccessibleForFree": true, "featureList": ["Bank CSV import", "Unusual charge detection", "Double charge and price increase alerts", "Budgets and month-end forecast", "Recurring bills calendar", "Savings goals", "Yearly report"]}</script>
+<script src="/js/theme.js"></script>
+<script type="module" src="/js/landing.js"></script>
 </head>
 <body>
-    <a class="skip-link" href="#app-content">Skip to content</a>
-    <nav class="navbar">
-        <div class="container nav-container">
-            <a class="logo" href="/"><span class="brand-symbol" aria-hidden="true">ƒ</span><span>Finance Anomaly Detector<small>Spend with clarity</small></span></a>
-            <div class="links" id="main-navigation" hidden>
-                <a href="#" data-page="dashboard">Dashboard</a>
-                <a href="#" data-page="expenses">Expenses</a>
-                <a href="#" data-page="insights">Insights</a>
-                <a href="#" data-page="subscriptions">Recurring</a>
-                <a href="#" data-page="budgets">Budgets</a>
-                <a href="#" data-page="import">Add Data</a>
-                <a href="#" data-page="reports">Reports</a>
-                <a href="#" data-page="account">Account</a>
-                <a href="/docs.html">Docs</a>
-                <a href="#" data-action="logout" class="logout-link">Logout</a>
-            </div>
-            <div class="nav-tools"><button id="theme-toggle" class="icon-button" data-action="toggle-theme" aria-label="Toggle light theme" aria-pressed="false">◐</button><button id="menu-toggle" class="icon-button" data-action="toggle-menu" aria-label="Toggle navigation" aria-controls="main-navigation" aria-expanded="false" hidden>☰</button></div>
-        </div>
-    </nav>
-    <main class="container" id="app-content" tabindex="-1">
-        <noscript><section class="card"><h1>Understand your spending</h1><p>Track expenses, set budgets, identify recurring payments and review unusual charges. Enable JavaScript to create an account or sign in to your personal dashboard.</p><p><a href="/docs">Read the API documentation</a></p></section></noscript>
-    </main>
-    <div id="modal-backdrop" class="modal-backdrop hidden">
-        <div class="modal" id="modal" role="dialog" aria-modal="true" aria-label="Expense details"></div>
-    </div>
-    <div id="toast-container" role="status" aria-live="polite" aria-atomic="false"></div>
-    <footer class="container site-footer"><span>Finance Anomaly Detector · Spend with clarity.</span><a href="/docs">API documentation</a></footer>
-    <script src="/app.js"></script>
-    <script src="/product.js"></script>
-    <script src="/ui.js"></script>
-    <script src="/integrations.js"></script>
-    <script src="/imports.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-head desk"><div class="wrap">
+<a class="brand" href="/"><img class="logo" src="/favicon.svg" alt="" width="30" height="30"><span>Finance Anomaly Detector</span></a>
+<nav aria-label="Main"><a class="optional" href="/how-it-works">How the checks work</a><a class="optional" href="/privacy">Privacy</a><a href="/app" data-visitor>Sign in</a><a href="/app" data-member hidden>Open your account</a></nav>
+</div></header>
+<main id="main">
+<div class="desk"><div class="wrap opening">
+<div class="pitch">
+<h1>Your bank statement, checked line by line</h1>
+<p>Import a CSV or type in what you spend. Eight checks compare every charge with your own history and mark the ones that do not fit.</p>
+<div class="actions" data-visitor><button type="button" class="button" data-demo>Open the demo</button><a class="button plain" href="/app#register">Create an account</a></div>
+<div class="actions" data-member hidden><a class="button" href="/app">Open your account</a></div>
+<p class="fine">No bank login and no email address. The demo needs no account.</p>
+</div>
+<section class="sheet" aria-labelledby="sheet-title">
+<div class="sheet-head"><h2 id="sheet-title">Change the last charge</h2><p>Sample statement in EUR</p></div>
+<ul class="lines">
+<li><time datetime="2026-11-24">24 Nov</time><span>Corner Market</span><span>47.20</span></li>
+<li><time datetime="2026-11-25">25 Nov</time><span>City Transit</span><span>2.40</span></li>
+<li><time datetime="2026-11-26">26 Nov</time><span>Luna Bistro</span><span>28.50</span></li>
+<li><time datetime="2026-11-28">28 Nov</time><span>Corner Market</span><span>52.80</span></li>
+</ul>
+<form id="try" novalidate>
+<div class="probe"><span class="day">29 Nov</span>
+<select name="merchant" aria-label="Merchant"><option>Corner Market</option><option>Streamly</option><option>Luna Bistro</option><option>Nordlicht Audio</option></select>
+<span class="sum flagged"><input type="number" name="sum" min="1" max="5000" step="0.01" value="389.00" inputmode="decimal" required aria-label="Amount in EUR"></span></div>
+<div class="adjust"><input type="range" name="slider" min="1" max="800" step="1" value="389" aria-label="Amount, slider">
+<label class="paid">Paid at <select name="hour"><option value="2">02:40</option><option value="9">09:40</option><option value="14">14:40</option><option value="18" selected>18:40</option><option value="20">20:40</option></select></label>
+<label class="check"><input type="checkbox" name="twice"> Twice</label></div>
+</form>
+<div id="verdict" role="status"><ul>
+<li><span class="severity critical">Critical</span> <strong>Unusual for the category</strong><p>Charges in 'Groceries' are usually around 49.29; this one is 7.9 times that.</p></li>
+<li><span class="severity critical">Critical</span> <strong>Unusual for the merchant</strong><p>You usually spend about 49.29 at Corner Market; this is 7.9 times that.</p></li>
+</ul></div>
+<div class="examples" role="group" aria-label="Examples">
+<button type="button" class="chip" data-example="normal">Normal shop</button>
+<button type="button" class="chip" data-example="spike">Large amount</button>
+<button type="button" class="chip" data-example="hike">Price rise</button>
+<button type="button" class="chip" data-example="twice">Charged twice</button>
+<button type="button" class="chip" data-example="night">At night</button>
+<button type="button" class="chip" data-example="first">New shop</button>
+</div>
+</section>
+</div></div>
+
+<section class="band" aria-labelledby="checks-title"><div class="wrap">
+<h2 id="checks-title">Eight checks, one history: yours</h2>
+<p>There is no list of bad shops and no average customer. A charge stands out only against what you normally pay.</p>
+<ul class="checks">
+<li><div class="sample"><strong>Hotel Aurora</strong><span class="flagged">640.00</span><small>Travel, usually around 95.00</small></div><div><h3>Unusual for the category</h3><p>The amount is far outside the range of your other charges in the same category.</p></div></li>
+<li><div class="sample"><strong>Corner Market</strong><span class="flagged">389.00</span><small>Usually 49.29</small></div><div><h3>Unusual for the merchant</h3><p>You know this shop, but you have never paid this much there.</p></div></li>
+<li><div class="sample"><strong>Streamly</strong><span class="flagged">15.99</span><small>11.99 every month until now</small></div><div><h3>Price increase</h3><p>A subscription or bill that was stable has become more expensive.</p></div></li>
+<li><div class="sample"><strong>Luna Bistro</strong><span class="flagged">31.50</span><small>The same amount three minutes earlier</small></div><div><h3>Charged twice</h3><p>The same merchant took the same amount twice within minutes.</p></div></li>
+<li><div class="sample"><strong>QuickPay Store</strong><span class="flagged">1.00</span><small>Fourth charge within the hour</small></div><div><h3>Rapid charges</h3><p>Several charges in one hour, the way a stolen card is often tested.</p></div></li>
+<li><div class="sample"><strong>Nordlicht Audio</strong><span class="flagged">749.00</span><small>First charge at this merchant</small></div><div><h3>Large first charge</h3><p>A merchant you have never used takes far more than your everyday amounts.</p></div></li>
+<li><div class="sample"><strong>City Transit</strong><span class="flagged">2.40</span><small>Filed under Shopping, usually Transport</small></div><div><h3>Category changed</h3><p>A known merchant turns up in another category, which would bend your reports.</p></div></li>
+<li><div class="sample"><strong>Luna Bistro</strong><span class="flagged">31.50</span><small>Paid at 02:40</small></div><div><h3>Night charge</h3><p>Paid during the hours you normally sleep. You choose the hours.</p></div></li>
+</ul>
+<p class="actions"><a href="/how-it-works">The exact rules and their limits</a></p>
+</div></section>
+
+<section class="band" aria-labelledby="month-title"><div class="wrap">
+<h2 id="month-title">See where the month is heading</h2>
+<p>The overview draws this month against the last one and estimates where it will end, with the bills that are still to come.</p>
+<div class="screens">
+<picture class="wide"><source srcset="/images/overview-dark.webp" media="(prefers-color-scheme: dark)"><img src="/images/overview.webp" width="1280" height="800" loading="lazy" alt="Overview page: spending this month as a line above last month, with flagged charges and upcoming bills below"></picture>
+<picture class="phone"><source srcset="/images/phone-dark.webp" media="(prefers-color-scheme: dark)"><img src="/images/phone.webp" width="390" height="844" loading="lazy" alt="The alerts page on a phone"></picture>
+</div>
+<dl class="features">
+<div><dt>Imports you can take back</dt><dd>Drop a CSV from your bank, match the columns once and look at every row before it is saved. The layout is remembered, and a whole import can be undone.</dd></div>
+<div><dt>Budgets that warn early</dt><dd>Each limit shows where the category will end at the current pace, not only what is already gone.</dd></div>
+<div><dt>Bills in your calendar</dt><dd>Rent, subscriptions and utilities are recognised from their rhythm. Export the expected dates to any calendar.</dd></div>
+<div><dt>Goals with a date</dt><dd>Put money aside for something and see when you will get there at the pace you keep.</dd></div>
+<div><dt>A year on one page</dt><dd>Every day of the year in one picture, with the months, categories and merchants behind it.</dd></div>
+<div><dt>Quick to fill in</dt><dd>Press Ctrl K and type “12.50 Lidl”. The usual category and currency are filled in for you.</dd></div>
+</dl>
+</div></section>
+
+<section class="band dark" aria-labelledby="private-title"><div class="wrap">
+<h2 id="private-title">It knows only what you type or import</h2>
+<dl class="features">
+<div><dt>No bank connection</dt><dd>Nobody asks for your banking password. The service cannot see or move money.</dd></div>
+<div><dt>No email, no tracking</dt><dd>A username and a password are enough. The pages load nothing from other companies and contain no advertising or analytics.</dd></div>
+<div><dt>Yours to take or erase</dt><dd>Download everything as one file, or delete the account and its data yourself.</dd></div>
+<div><dt>Two-step sign-in</dt><dd>Add an authenticator app, and see and end every open session.</dd></div>
+<div><dt>Recovery codes</dt><dd>If you forget the password, a code you saved lets you back in. Nobody can talk a support desk into it.</dd></div>
+<div><dt>Your own limits</dt><dd>Every check can be made stricter, relaxed or switched off, also for a single merchant.</dd></div>
+</dl>
+<p class="actions"><a href="/privacy">What is stored, and for how long</a></p>
+</div></section>
+
+<section class="band" aria-labelledby="answers-title"><div class="wrap">
+<h2 id="answers-title">Before you start</h2>
+<div class="answers">
+<details><summary>Which banks work?</summary><p>Any bank that lets you download transactions as a CSV file. You choose which column holds the date, the amount and the merchant, so the layout does not matter. Files can have up to 5 MB and 10,000 rows.</p></details>
+<details><summary>How much history do the checks need?</summary><p>Double charges and night charges are found from the first day. Amount checks need two or three earlier charges at the merchant or in the category, a price increase needs three months of the same bill, and a large first charge needs twenty charges in total.</p></details>
+<details><summary>Does a mark mean fraud?</summary><p>No. It means the charge does not fit your habits. You decide whether it is fine, and what you dismiss stays dismissed. For a charge you do not recognise, contact your bank.</p></details>
+<details><summary>Can I use several currencies?</summary><p>Yes. Each currency has its own totals, budgets and checks. Amounts are never converted or added together.</p></details>
+<details><summary>What happens to the demo?</summary><p>It is a private copy with sample charges that you can change freely. It is erased after 24 hours, unless you turn it into an account first.</p></details>
+</div>
+</div></section>
+<section class="closing" data-visitor><div class="wrap"><h2>Look around first</h2><p>The demo opens with eight months of sample charges and a few surprises.</p><div class="actions"><button type="button" class="button" data-demo>Open the demo</button><a class="button plain" href="/app#register">Create an account</a></div></div></section>
+</main>
+<footer class="site-foot"><div class="wrap"><p>Finance Anomaly Detector</p><nav aria-label="Footer"><a href="/how-it-works">How the checks work</a><a href="/privacy">Privacy</a><a href="/privacy#contact">Contact</a><a href="/docs">API</a><a href="/app">Sign in</a></nav></div></footer>
+<div id="toasts" role="status" aria-live="polite"></div>
 </body>
 </html>

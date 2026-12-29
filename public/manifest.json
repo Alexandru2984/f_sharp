@@ -1,16 +1,21 @@
 {
+  "id": "/app",
   "name": "Finance Anomaly Detector",
-  "short_name": "FinAnomaly",
-  "description": "Expense tracking, monthly budgets, recurring payments and spending insights",
-  "start_url": "/",
+  "short_name": "Finance",
+  "description": "Your bank statement, checked line by line",
+  "start_url": "/app",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#0e111a",
-  "theme_color": "#0e111a",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
   "icons": [
-    {
-      "src": "/favicon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml"
-    }
+    { "src": "/images/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/images/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/images/icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Expenses", "url": "/app#expenses" },
+    { "name": "Alerts", "url": "/app#alerts" },
+    { "name": "Import a statement", "url": "/app#import" }
   ]
 }
